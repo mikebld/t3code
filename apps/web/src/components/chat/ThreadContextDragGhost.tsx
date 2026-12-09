@@ -9,16 +9,24 @@ export function ThreadContextDragGhost() {
   const ghost = useThreadContextDragGhost();
   if (ghost === null) return null;
 
-  const splitBadge =
-    ghost.splitPreview === null
-      ? null
-      : ghost.splitPreview.action === "pair-thread"
-        ? gt`Split`
-        : ghost.splitPreview.action === "swap"
-          ? gt`Swap`
-          : ghost.splitPreview.side === "left"
-            ? gt`Split left`
-            : gt`Split right`;
+  const splitBadge = (() => {
+    const preview = ghost.splitPreview;
+    if (preview === null) return null;
+    switch (preview.kind) {
+      case "pair-thread":
+        return gt`Split`;
+      case "reorder-thread":
+        return gt`Reorder`;
+      case "detach-thread":
+        return gt`Detach`;
+      case "move":
+        return gt`Move`;
+      case "replace":
+        return gt`Replace`;
+      case "insert":
+        return preview.insertIndex === 0 ? gt`Split left` : gt`Split`;
+    }
+  })();
 
   return createPortal(
     <div

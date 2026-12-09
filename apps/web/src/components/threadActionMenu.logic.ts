@@ -8,6 +8,7 @@ export type ThreadActionMenuId =
   | "find"
   | "popout"
   | "split"
+  | "new-thread-in-split"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
@@ -111,6 +112,7 @@ export interface ThreadActionMenuState {
   readonly isPoppedOut?: boolean;
   readonly canSplit?: boolean;
   readonly isSplitWithActive?: boolean;
+  readonly canNewThreadInSplit?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
@@ -154,6 +156,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "find",
     "popout",
     "split",
+    "new-thread-in-split",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -260,8 +263,17 @@ export function buildThreadActionMenuItems(
           {
             id: "split" as const,
             label: state.isSplitWithActive
-              ? resolve(msg("Close split"))
+              ? resolve(msg("Remove from split"))
               : resolve(msg("Open in split")),
+            icon: "columns-2",
+          },
+        ]
+      : []),
+    ...(state.canNewThreadInSplit
+      ? [
+          {
+            id: "new-thread-in-split" as const,
+            label: resolve(msg("New thread in split")),
             icon: "columns-2",
           },
         ]

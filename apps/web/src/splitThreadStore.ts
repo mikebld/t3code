@@ -1,45 +1,64 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 
+import type { DraftId } from "./composerDraftStore";
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 import {
-  clampSplitRatio,
-  DEFAULT_SPLIT_RATIO,
-  removeSplitPairForThread,
-  replacePrimaryInSplitPairs,
-  swapSplitPairForThread,
-  upsertSplitPair,
-  type SplitDropAction,
-  type SplitPair,
-  type SplitSide,
+  dissolveSplitGroupForThread,
+  equalSplitRatios,
+  findSplitGroupForThread,
+  insertThreadIntoSplitGroups,
+  movePaneInSplitGroup,
+  normalizeSplitRatios,
+  removeThreadFromSplitGroups,
+  replacePaneInSplitGroups,
+  resizeSplitDivider,
+  rotateSplitGroupForThread,
+  updateSplitGroupRatios,
+  type SplitGroup,
+  type WorkspaceSplitDropAction,
 } from "./splitThreadStore.logic";
 
-const SPLIT_RATIO_STORAGE_KEY = "t3code:split-pane-ratio:v1";
-const SPLIT_PAIRS_STORAGE_KEY = "t3code:split-thread-pairs:v1";
+const LEGACY_SPLIT_RATIO_STORAGE_KEY = "t3code:split-pane-ratio:v1";
+const LEGACY_SPLIT_PAIRS_STORAGE_KEY = "t3code:split-thread-pairs:v1";
+const SPLIT_GROUPS_STORAGE_KEY = "t3code:split-thread-groups:v2";
 
 const PersistedSplitThreadRefSchema = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
 });
 
-const PersistedSplitPairsSchema = Schema.Array(
+const PersistedLegacyPairsSchema = Schema.Array(
   Schema.Struct({
     left: PersistedSplitThreadRefSchema,
     right: PersistedSplitThreadRefSchema,
   }),
 );
 
-export interface SplitDragPreview {
-  readonly side: SplitSide;
-  readonly action: Exclude<SplitDropAction["kind"], "noop">;
-  readonly title: string;
+const PersistedSplitGroupsSchema = Schema.Array(
+  Schema.Struct({
+    threads: Schema.Array(PersistedSplitThreadRefSchema),
+    ratios: Schema.Array(Schema.Finite),
+  }),
+);
+
+export type SplitDragPreview =
+  | { readonly kind: "insert"; readonly insertIndex: number; readonly title: string }
+  | { readonly kind: "replace"; readonly targetIndex: number; readonly title: string }
+  | { readonly kind: "move"; readonly toIndex: number; readonly title: string };
+
+export interface PendingDraftSplit {
+  readonly draftId: DraftId;
+  readonly anchorRef: ScopedThreadRef;
+  readonly promisedRef: ScopedThreadRef;
 }
 
 export interface SplitThreadSnapshot {
-  readonly pairs: readonly SplitPair[];
-  readonly ratio: number;
+  readonly groups: readonly SplitGroup[];
   readonly dragPreview: SplitDragPreview | null;
+  readonly pendingDraftSplit: PendingDraftSplit | null;
 }
 
 export interface SplitWorkspaceHandler {
@@ -47,43 +66,47 @@ export interface SplitWorkspaceHandler {
   readonly replacePrimary: (threadRef: ScopedThreadRef) => void;
 }
 
-function readInitialSplitRatio(): number {
+function readInitialSplitGroups(): readonly SplitGroup[] {
   try {
-    const stored = getLocalStorageItem(SPLIT_RATIO_STORAGE_KEY, Schema.Finite);
-    return stored === null ? DEFAULT_SPLIT_RATIO : clampSplitRatio(stored);
-  } catch {
-    return DEFAULT_SPLIT_RATIO;
-  }
-}
-
-function readInitialSplitPairs(): readonly SplitPair[] {
-  try {
-    return getLocalStorageItem(SPLIT_PAIRS_STORAGE_KEY, PersistedSplitPairsSchema) ?? [];
+    const v2 = getLocalStorageItem(SPLIT_GROUPS_STORAGE_KEY, PersistedSplitGroupsSchema);
+    if (v2 !== null) {
+      return v2
+        .filter((group) => group.threads.length >= 2)
+        .map((group) => ({
+          threads: group.threads,
+          ratios: normalizeSplitRatios(group.ratios, group.threads.length),
+        }));
+    }
+    const legacyPairs = getLocalStorageItem(
+      LEGACY_SPLIT_PAIRS_STORAGE_KEY,
+      PersistedLegacyPairsSchema,
+    );
+    if (legacyPairs === null || legacyPairs.length === 0) return [];
+    const legacyRatio = getLocalStorageItem(LEGACY_SPLIT_RATIO_STORAGE_KEY, Schema.Finite) ?? 0.5;
+    const ratios = normalizeSplitRatios([legacyRatio, 1 - legacyRatio], 2);
+    const migrated: SplitGroup[] = legacyPairs.map((pair) => ({
+      threads: [pair.left, pair.right],
+      ratios,
+    }));
+    persistSplitGroups(migrated);
+    return migrated;
   } catch {
     return [];
   }
 }
 
-function persistSplitRatio(ratio: number) {
+function persistSplitGroups(groups: readonly SplitGroup[]) {
   try {
-    setLocalStorageItem(SPLIT_RATIO_STORAGE_KEY, ratio, Schema.Finite);
-  } catch {
-    // Ignore storage write failures in restricted environments.
-  }
-}
-
-function persistSplitPairs(pairs: readonly SplitPair[]) {
-  try {
-    setLocalStorageItem(SPLIT_PAIRS_STORAGE_KEY, pairs, PersistedSplitPairsSchema);
+    setLocalStorageItem(SPLIT_GROUPS_STORAGE_KEY, groups, PersistedSplitGroupsSchema);
   } catch {
     // Ignore storage write failures in restricted environments.
   }
 }
 
 let snapshot: SplitThreadSnapshot = {
-  pairs: readInitialSplitPairs(),
-  ratio: readInitialSplitRatio(),
+  groups: readInitialSplitGroups(),
   dragPreview: null,
+  pendingDraftSplit: null,
 };
 
 let workspaceHandler: SplitWorkspaceHandler | null = null;
@@ -109,77 +132,170 @@ export function useSplitThreadState(): SplitThreadSnapshot {
   );
 }
 
-export function pairSplitThreads(
-  primaryRef: ScopedThreadRef,
-  otherRef: ScopedThreadRef,
-  otherSide: SplitSide,
+export function insertSplitThread(
+  anchorRef: ScopedThreadRef,
+  incomingRef: ScopedThreadRef,
+  insertIndex?: number,
 ) {
-  const nextPairs = upsertSplitPair(snapshot.pairs, primaryRef, otherRef, otherSide);
-  persistSplitPairs(nextPairs);
+  const nextGroups = insertThreadIntoSplitGroups(
+    snapshot.groups,
+    anchorRef,
+    incomingRef,
+    insertIndex,
+  );
+  persistSplitGroups(nextGroups);
   emit({
     ...snapshot,
-    pairs: nextPairs,
+    groups: nextGroups,
     dragPreview: null,
   });
 }
 
-export function replacePrimaryInSplit(
-  primaryRef: ScopedThreadRef,
-  nextPrimaryRef: ScopedThreadRef,
+export function replaceSplitPane(targetRef: ScopedThreadRef, replacementRef: ScopedThreadRef) {
+  const nextGroups = replacePaneInSplitGroups(snapshot.groups, targetRef, replacementRef);
+  persistSplitGroups(nextGroups);
+  emit({
+    ...snapshot,
+    groups: nextGroups,
+    dragPreview: null,
+  });
+}
+
+export function moveSplitPane(threadRef: ScopedThreadRef, toIndex: number) {
+  const nextGroups = movePaneInSplitGroup(snapshot.groups, threadRef, toIndex);
+  persistSplitGroups(nextGroups);
+  emit({
+    ...snapshot,
+    groups: nextGroups,
+    dragPreview: null,
+  });
+}
+
+export function rotateSplitGroup(threadRef: ScopedThreadRef) {
+  const nextGroups = rotateSplitGroupForThread(snapshot.groups, threadRef);
+  persistSplitGroups(nextGroups);
+  emit({
+    ...snapshot,
+    groups: nextGroups,
+    dragPreview: null,
+  });
+}
+
+/** Removes only `threadRef` from its split group (3 -> 2 panes, or 2 -> single pane). */
+export function removeThreadFromSplit(threadRef: ScopedThreadRef) {
+  const nextGroups = removeThreadFromSplitGroups(snapshot.groups, threadRef);
+  if (nextGroups === snapshot.groups && snapshot.dragPreview === null) return;
+  persistSplitGroups(nextGroups);
+  emit({
+    ...snapshot,
+    groups: nextGroups,
+    dragPreview: null,
+  });
+}
+
+/** Dissolves the entire split group containing `threadRef`. */
+export function dissolveSplitGroup(threadRef: ScopedThreadRef) {
+  const nextGroups = dissolveSplitGroupForThread(snapshot.groups, threadRef);
+  if (nextGroups.length === snapshot.groups.length && snapshot.dragPreview === null) return;
+  persistSplitGroups(nextGroups);
+  emit({
+    ...snapshot,
+    groups: nextGroups,
+    dragPreview: null,
+  });
+}
+
+export function resizeSplitGroupDivider(
+  threadRef: ScopedThreadRef,
+  dividerIndex: number,
+  targetOffset: number,
 ) {
-  const nextPairs = replacePrimaryInSplitPairs(snapshot.pairs, primaryRef, nextPrimaryRef);
-  persistSplitPairs(nextPairs);
+  const group = findSplitGroupForThread(snapshot.groups, threadRef);
+  if (group === null) return;
+  const nextRatios = resizeSplitDivider(group.ratios, dividerIndex, targetOffset);
+  const nextGroups = updateSplitGroupRatios(snapshot.groups, threadRef, nextRatios);
+  persistSplitGroups(nextGroups);
   emit({
     ...snapshot,
-    pairs: nextPairs,
+    groups: nextGroups,
+  });
+}
+
+export function resetSplitGroupRatios(threadRef: ScopedThreadRef) {
+  const group = findSplitGroupForThread(snapshot.groups, threadRef);
+  if (group === null) return;
+  const nextGroups = updateSplitGroupRatios(
+    snapshot.groups,
+    threadRef,
+    equalSplitRatios(group.threads.length),
+  );
+  persistSplitGroups(nextGroups);
+  emit({
+    ...snapshot,
+    groups: nextGroups,
+  });
+}
+
+export function setPendingDraftSplit(pending: PendingDraftSplit | null) {
+  if (
+    snapshot.pendingDraftSplit?.draftId === pending?.draftId &&
+    (pending === null ||
+      scopedThreadKey(snapshot.pendingDraftSplit!.anchorRef) === scopedThreadKey(pending.anchorRef))
+  ) {
+    return;
+  }
+  emit({
+    ...snapshot,
+    pendingDraftSplit: pending,
     dragPreview: null,
   });
 }
 
-export function unpairSplitThread(threadRef: ScopedThreadRef) {
-  const nextPairs = removeSplitPairForThread(snapshot.pairs, threadRef);
-  if (nextPairs.length === snapshot.pairs.length && snapshot.dragPreview === null) return;
-  persistSplitPairs(nextPairs);
+export function promotePendingDraftSplit(promotedRef: ScopedThreadRef) {
+  const pending = snapshot.pendingDraftSplit;
+  if (pending === null) return;
+  if (scopedThreadKey(pending.promisedRef) !== scopedThreadKey(promotedRef)) return;
+  const nextGroups = insertThreadIntoSplitGroups(snapshot.groups, pending.anchorRef, promotedRef);
+  persistSplitGroups(nextGroups);
   emit({
     ...snapshot,
-    pairs: nextPairs,
+    groups: nextGroups,
+    pendingDraftSplit: null,
     dragPreview: null,
   });
 }
 
-export function swapSplitPair(threadRef: ScopedThreadRef) {
-  const nextPairs = swapSplitPairForThread(snapshot.pairs, threadRef);
-  persistSplitPairs(nextPairs);
-  emit({
-    ...snapshot,
-    pairs: nextPairs,
-    dragPreview: null,
-  });
-}
-
-export function setSplitRatio(nextRatio: number) {
-  const clamped = clampSplitRatio(nextRatio);
-  if (clamped === snapshot.ratio) return;
-  persistSplitRatio(clamped);
-  emit({
-    ...snapshot,
-    ratio: clamped,
-  });
-}
-
-export function resetSplitRatio() {
-  setSplitRatio(DEFAULT_SPLIT_RATIO);
+export function previewFromWorkspaceDropAction(
+  action: WorkspaceSplitDropAction,
+  title: string,
+): SplitDragPreview | null {
+  switch (action.kind) {
+    case "noop":
+      return null;
+    case "insert":
+      return { kind: "insert", insertIndex: action.insertIndex, title };
+    case "replace":
+      return { kind: "replace", targetIndex: action.targetIndex, title };
+    case "move":
+      return { kind: "move", toIndex: action.toIndex, title };
+  }
 }
 
 export function setSplitDragPreview(preview: SplitDragPreview | null) {
   const current = snapshot.dragPreview;
+  if (current === preview) return;
   if (
-    current === preview ||
-    (current !== null &&
-      preview !== null &&
-      current.side === preview.side &&
-      current.action === preview.action &&
-      current.title === preview.title)
+    current !== null &&
+    preview !== null &&
+    current.kind === preview.kind &&
+    current.title === preview.title &&
+    ((current.kind === "insert" &&
+      preview.kind === "insert" &&
+      current.insertIndex === preview.insertIndex) ||
+      (current.kind === "replace" &&
+        preview.kind === "replace" &&
+        current.targetIndex === preview.targetIndex) ||
+      (current.kind === "move" && preview.kind === "move" && current.toIndex === preview.toIndex))
   ) {
     return;
   }

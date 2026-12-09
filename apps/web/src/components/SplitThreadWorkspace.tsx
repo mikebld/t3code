@@ -1,14 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ArrowLeftRightIcon, Columns2Icon, Maximize2Icon, XIcon } from "lucide-react";
+import {
+  ArrowLeftRightIcon,
+  AtSignIcon,
+  Columns2Icon,
+  Maximize2Icon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 import {
   lazy,
   memo,
@@ -24,6 +35,7 @@ import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { isElectron } from "../env";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
@@ -31,18 +43,23 @@ import { cn, isMacPlatform } from "../lib/utils";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
+  dissolveSplitGroup,
+  promotePendingDraftSplit,
   registerSplitWorkspaceHandler,
-  resetSplitRatio,
-  setSplitRatio,
-  swapSplitPair,
-  unpairSplitThread,
+  removeThreadFromSplit,
+  resetSplitGroupRatios,
+  resizeSplitGroupDivider,
+  rotateSplitGroup,
+  setPendingDraftSplit,
   useSplitThreadState,
   type SplitDragPreview,
 } from "../splitThreadStore";
 import {
-  resolveActiveSplitForPrimary,
+  equalSplitRatios,
+  findSplitGroupForThread,
+  MAX_SPLIT_PANES,
+  resolveActiveSplitGroup,
   resolveSplitShortcut,
-  type SplitSide,
 } from "../splitThreadStore.logic";
 import { useProject, useProjects, useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
@@ -55,7 +72,7 @@ import {
 } from "../threadRoutes";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
-import { SPLIT_WORKSPACE_ATTRIBUTE } from "./chat/threadContextDrag";
+import { SPLIT_WORKSPACE_ATTRIBUTE, THREAD_CONTEXT_DROP_EVENT } from "./chat/threadContextDrag";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadRouteView, useOpenThreadFamily } from "./ThreadRouteView";
 import { Button } from "./ui/button";
@@ -64,33 +81,53 @@ import { SidebarInset } from "./ui/sidebar";
 
 const ChatView = lazy(() => import("./ChatView"));
 
+function paneOrder(index: number): number {
+  return index * 3 + 1;
+}
+
+function dividerOrder(dividerIndex: number): number {
+  return dividerIndex * 3 + 2;
+}
+
+function incomingSlotOrder(insertIndex: number): number {
+  return insertIndex * 3;
+}
+
 function SplitIncomingSlot({
-  side,
+  insertIndex,
+  totalAfterInsert,
   active,
-  widthPercent,
   title,
 }: {
-  readonly side: SplitSide;
+  readonly insertIndex: number;
+  readonly totalAfterInsert: number;
   readonly active: boolean;
-  readonly widthPercent: number;
   readonly title: string;
 }) {
   const gt = useGT();
-  const label = side === "left" ? gt`Split left` : gt`Split right`;
+  const widthPercent = Math.round((100 / totalAfterInsert) * 10) / 10;
+  const label =
+    insertIndex === 0
+      ? gt`Split left`
+      : insertIndex === totalAfterInsert - 1
+        ? gt`Split right`
+        : gt`Split middle`;
 
   return (
     <div
       aria-hidden="true"
-      data-split-incoming-slot={side}
+      data-split-incoming-slot={insertIndex}
       data-active={active ? "true" : undefined}
       className={cn(
         "pointer-events-none shrink-0 overflow-hidden bg-background transition-[width,opacity,padding] duration-200 ease-out",
-        side === "left" ? "order-1" : "order-3",
         active ? "p-2.5 opacity-100" : "p-0 opacity-0",
       )}
-      style={{ width: active ? `${widthPercent}%` : "0%" }}
+      style={{
+        order: incomingSlotOrder(insertIndex),
+        width: active ? `${widthPercent}%` : "0%",
+      }}
     >
-      <div className="flex size-full min-w-44 items-center justify-center rounded-xl border border-dashed border-primary/50 bg-primary/6">
+      <div className="flex size-full min-w-40 items-center justify-center rounded-xl border border-dashed border-primary/50 bg-primary/6">
         <div className="flex max-w-64 items-center gap-2 rounded-full border border-border/70 bg-popover/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-md">
           <Columns2Icon className="size-3.5 shrink-0 text-primary" />
           <span className="shrink-0">{label}</span>
@@ -103,22 +140,19 @@ function SplitIncomingSlot({
 
 function SplitDropOverlay({
   preview,
-  leftPercent,
-  rightPercent,
+  ratios,
 }: {
-  readonly preview: SplitDragPreview;
-  readonly leftPercent: number;
-  readonly rightPercent: number;
+  readonly preview: Extract<SplitDragPreview, { kind: "replace" | "move" }>;
+  readonly ratios: readonly number[];
 }) {
   const gt = useGT();
-  const isLeft = preview.side === "left";
-  const widthPercent = isLeft ? leftPercent : rightPercent;
-  const label =
-    preview.action === "swap"
-      ? gt`Swap panes`
-      : isLeft
-        ? gt`Replace left pane`
-        : gt`Replace right pane`;
+  const targetIndex = preview.kind === "replace" ? preview.targetIndex : preview.toIndex;
+  let leftPercent = 0;
+  for (let index = 0; index < targetIndex; index += 1) {
+    leftPercent += (ratios[index] ?? 0) * 100;
+  }
+  const widthPercent = (ratios[targetIndex] ?? 1 / Math.max(1, ratios.length)) * 100;
+  const label = preview.kind === "move" ? gt`Move pane here` : gt`Replace pane`;
 
   return (
     <div
@@ -127,11 +161,8 @@ function SplitDropOverlay({
       data-split-drop-overlay
     >
       <div
-        className={cn(
-          "absolute inset-y-0 p-2.5 transition-[left,right,width] duration-150 ease-out",
-          isLeft ? "left-0" : "right-0",
-        )}
-        style={{ width: `${widthPercent}%` }}
+        className="absolute inset-y-0 p-2.5 transition-[left,width] duration-150 ease-out"
+        style={{ left: `${leftPercent}%`, width: `${widthPercent}%` }}
       >
         <div className="flex size-full items-center justify-center rounded-xl border border-dashed border-primary/50 bg-primary/8 backdrop-blur-xs">
           <div className="flex max-w-64 items-center gap-2 rounded-full border border-border/70 bg-popover/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-md">
@@ -147,14 +178,26 @@ function SplitDropOverlay({
 
 const SplitSecondaryPane = memo(function SplitSecondaryPane({
   threadRef,
-  side,
-  leftPercent,
+  paneIndex,
+  ratio,
+  paneCount,
+  isDraftSplit,
   background,
+  onFocusPane,
+  onReferencePane,
+  onNewThreadInSplit,
+  onClosePane,
 }: {
   readonly threadRef: ScopedThreadRef;
-  readonly side: SplitSide;
-  readonly leftPercent: number;
+  readonly paneIndex: number;
+  readonly ratio: number;
+  readonly paneCount: number;
+  readonly isDraftSplit: boolean;
   readonly background: boolean;
+  readonly onFocusPane: (paneIndex: number) => void;
+  readonly onReferencePane: (paneIndex: number, threadRef: ScopedThreadRef, title: string) => void;
+  readonly onNewThreadInSplit: (anchorRef: ScopedThreadRef, projectRef: ScopedProjectRef) => void;
+  readonly onClosePane: (threadRef: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -180,10 +223,10 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
       draftThreadExists: false,
     }) === "missing";
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- unpairs the split view when its thread is deleted, archived, or hidden by a tag filter
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes the pane when its thread is deleted, archived, or hidden by a tag filter
   useEffect(() => {
-    if (gone) unpairSplitThread(threadRef);
-  }, [gone, threadRef]);
+    if (gone) onClosePane(threadRef);
+  }, [gone, onClosePane, threadRef]);
 
   const projectRef = shell?.projectId
     ? scopeProjectRef(threadRef.environmentId, shell.projectId)
@@ -197,6 +240,7 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
       : null;
 
   const focusAsPrimary = useStableCallback(() => {
+    if (isDraftSplit) setPendingDraftSplit(null);
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
@@ -204,7 +248,8 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
   });
 
   const promoteToMain = useStableCallback(() => {
-    unpairSplitThread(threadRef);
+    if (isDraftSplit) setPendingDraftSplit(null);
+    dissolveSplitGroup(threadRef);
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
@@ -218,9 +263,9 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
     openToolDiff: (target) => {
       useDiffPanelStore.getState().selectToolCall(threadRef, target);
       useRightPanelStore.getState().open(threadRef, "diff");
-      promoteToMain();
+      focusAsPrimary();
     },
-    runShellCommand: promoteToMain,
+    runShellCommand: focusAsPrimary,
   };
 
   const title = shell?.title.trim() || gt`Thread`;
@@ -229,19 +274,16 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
     <section
       aria-label={title}
       data-side-chat-pane
-      data-split-pane={side}
-      data-split-secondary-pane={side}
-      className={cn(
-        "flex min-h-0 min-w-0 flex-col overflow-hidden bg-background",
-        side === "left" ? "order-1 shrink-0" : "order-3 flex-1",
-      )}
-      style={side === "left" ? { width: `${leftPercent}%` } : undefined}
+      data-split-pane-index={paneIndex}
+      onFocusCapture={() => onFocusPane(paneIndex)}
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+      style={{ order: paneOrder(paneIndex), flex: `${ratio} 1 0%` }}
     >
       <header
         className={cn(
-          "flex h-(--workspace-topbar-height) min-h-(--workspace-topbar-height) shrink-0 items-center gap-2 border-b border-border/50 bg-background px-3",
+          "flex h-(--workspace-topbar-height) min-h-(--workspace-topbar-height) shrink-0 items-center gap-1.5 border-b border-border/50 bg-background px-2.5",
           isElectron && "drag-region",
-          side === "left" && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          paneIndex === 0 && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
       >
         <div className="flex min-w-0 flex-1 items-center">
@@ -259,7 +301,7 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
             {project ? <ProjectFavicon project={project} className="size-3.5 shrink-0" /> : null}
             <span className="truncate text-sm font-medium text-foreground">{title}</span>
             {projectLabel ? (
-              <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+              <span className="hidden truncate text-xs text-muted-foreground xl:inline">
                 {projectLabel}
               </span>
             ) : null}
@@ -271,15 +313,47 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label={gt`Swap split panes`}
-                onClick={() => swapSplitPair(threadRef)}
+                aria-label={gt`Reference thread in active composer`}
+                onClick={() => onReferencePane(paneIndex, threadRef, title)}
               />
             }
-            label={gt`Swap panes`}
+            label={gt`Reference in active composer`}
             side="bottom"
           >
-            <ArrowLeftRightIcon className="size-3.5" />
+            <AtSignIcon className="size-3.5" />
           </SharedTooltipTrigger>
+          {!isDraftSplit && paneCount < MAX_SPLIT_PANES && projectRef !== null ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={gt`New thread in split`}
+                  onClick={() => onNewThreadInSplit(threadRef, projectRef)}
+                />
+              }
+              label={gt`New thread in split`}
+              side="bottom"
+            >
+              <PlusIcon className="size-3.5" />
+            </SharedTooltipTrigger>
+          ) : null}
+          {!isDraftSplit ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={gt`Rotate split panes`}
+                  onClick={() => rotateSplitGroup(threadRef)}
+                />
+              }
+              label={paneCount === 2 ? gt`Swap panes` : gt`Rotate panes`}
+              side="bottom"
+            >
+              <ArrowLeftRightIcon className="size-3.5" />
+            </SharedTooltipTrigger>
+          ) : null}
           <SharedTooltipTrigger
             render={
               <Button
@@ -300,10 +374,10 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
                 variant="ghost"
                 size="icon-xs"
                 aria-label={gt`Close split pane`}
-                onClick={() => unpairSplitThread(threadRef)}
+                onClick={() => onClosePane(threadRef)}
               />
             }
-            label={gt`Close split`}
+            label={gt`Close pane`}
             side="bottom"
           >
             <XIcon className="size-3.5" />
@@ -340,12 +414,73 @@ export function SplitThreadWorkspace({
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const { pairs, ratio, dragPreview } = useSplitThreadState();
+  const handleNewThread = useNewThreadHandler();
+  const { groups, dragPreview, pendingDraftSplit } = useSplitThreadState();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [resizing, setResizing] = useState(false);
+  const lastFocusedPaneRef = useRef<number>(0);
+  const [resizingDivider, setResizingDivider] = useState<number | null>(null);
 
   const primaryServerRef = primaryTarget.kind === "server" ? primaryTarget.threadRef : null;
-  const activeSplit = resolveActiveSplitForPrimary(pairs, primaryServerRef);
+  const activeDraftSplit =
+    primaryTarget.kind === "draft" &&
+    pendingDraftSplit !== null &&
+    pendingDraftSplit.draftId === primaryTarget.draftId
+      ? pendingDraftSplit
+      : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- promotes or clears a pending new-in-split draft when the route changes
+  useEffect(() => {
+    if (pendingDraftSplit === null) return;
+    if (primaryTarget.kind === "draft") {
+      if (primaryTarget.draftId !== pendingDraftSplit.draftId) {
+        setPendingDraftSplit(null);
+      }
+      return;
+    }
+    if (
+      scopedThreadKey(primaryTarget.threadRef) === scopedThreadKey(pendingDraftSplit.promisedRef)
+    ) {
+      promotePendingDraftSplit(primaryTarget.threadRef);
+    } else {
+      setPendingDraftSplit(null);
+    }
+  }, [pendingDraftSplit, primaryTarget]);
+
+  const activeServerSplit = resolveActiveSplitGroup(groups, primaryServerRef);
+
+  const draftAnchorThreads: readonly ScopedThreadRef[] = (() => {
+    if (activeDraftSplit === null) return [];
+    const anchorGroup = findSplitGroupForThread(groups, activeDraftSplit.anchorRef);
+    const list = anchorGroup ? anchorGroup.threads : [activeDraftSplit.anchorRef];
+    return list.slice(0, MAX_SPLIT_PANES - 1);
+  })();
+
+  const isDraftSplit = draftAnchorThreads.length > 0;
+  const paneCount = isDraftSplit
+    ? draftAnchorThreads.length + 1
+    : activeServerSplit !== null
+      ? activeServerSplit.group.threads.length
+      : 1;
+  const hasSplit = paneCount >= 2;
+  const primaryIndex = isDraftSplit
+    ? draftAnchorThreads.length
+    : (activeServerSplit?.primaryIndex ?? 0);
+  const ratios = isDraftSplit
+    ? equalSplitRatios(paneCount)
+    : activeServerSplit !== null
+      ? activeServerSplit.group.ratios
+      : [1];
+
+  const secondaryPanes: ReadonlyArray<{
+    readonly threadRef: ScopedThreadRef;
+    readonly index: number;
+  }> = isDraftSplit
+    ? draftAnchorThreads.map((threadRef, index) => ({ threadRef, index }))
+    : activeServerSplit !== null
+      ? activeServerSplit.group.threads.flatMap((threadRef, index) =>
+          index === activeServerSplit.primaryIndex ? [] : [{ threadRef, index }],
+        )
+      : [];
 
   const getPrimaryRef = useEffectEvent(() => primaryServerRef);
 
@@ -365,38 +500,129 @@ export function SplitThreadWorkspace({
     });
   }, [background, replacePrimary]);
 
-  const hasSplit = activeSplit !== null;
-  const leftPercent = Math.round(ratio * 1000) / 10;
-  const rightPercent = Math.round((1 - ratio) * 1000) / 10;
-  const incomingOpenPreview =
-    !hasSplit && !background && dragPreview?.action === "open" ? dragPreview : null;
-  const showLeftIncoming = incomingOpenPreview?.side === "left";
-  const showRightIncoming = incomingOpenPreview?.side === "right";
+  const handleFocusPane = useStableCallback((index: number) => {
+    lastFocusedPaneRef.current = index;
+  });
+
+  const handleReferencePane = useStableCallback(
+    (sourceIndex: number, threadRef: ScopedThreadRef, title: string) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const targetIndex =
+        lastFocusedPaneRef.current !== sourceIndex &&
+        lastFocusedPaneRef.current >= 0 &&
+        lastFocusedPaneRef.current < paneCount
+          ? lastFocusedPaneRef.current
+          : primaryIndex;
+      const dropTarget = container.querySelector<HTMLElement>(
+        `[data-split-pane-index="${targetIndex}"] [data-thread-context-drop]`,
+      );
+      if (dropTarget) {
+        dropTarget.dispatchEvent(
+          new CustomEvent(THREAD_CONTEXT_DROP_EVENT, {
+            detail: [{ ...threadRef, title }],
+          }),
+        );
+      }
+      container
+        .querySelector<HTMLElement>(
+          `[data-split-pane-index="${targetIndex}"] [contenteditable="true"], [data-split-pane-index="${targetIndex}"] textarea`,
+        )
+        ?.focus();
+    },
+  );
+
+  const handleNewThreadInSplit = useStableCallback(
+    (anchorRef: ScopedThreadRef, projectRef: ScopedProjectRef) => {
+      void (async () => {
+        const created = await handleNewThread(projectRef);
+        if (!created) return;
+        setPendingDraftSplit({
+          draftId: created.draftId,
+          anchorRef,
+          promisedRef: scopeThreadRef(projectRef.environmentId, created.threadId),
+        });
+      })();
+    },
+  );
+
+  const handleClosePane = useStableCallback((threadRef: ScopedThreadRef) => {
+    if (isDraftSplit) {
+      setPendingDraftSplit(null);
+      return;
+    }
+    removeThreadFromSplit(threadRef);
+  });
+
+  const focusComposerInPane = (index: number) => {
+    const target = containerRef.current?.querySelector<HTMLElement>(
+      `[data-split-pane-index="${index}"] [contenteditable="true"], [data-split-pane-index="${index}"] textarea`,
+    );
+    if (target) {
+      lastFocusedPaneRef.current = index;
+      target.focus();
+    }
+  };
 
   const handleSplitShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return;
     if (isCommandPaletteOpen() || isModelPickerOpen()) return;
-    if (!primaryServerRef || !hasSplit) return;
+    if (!hasSplit) return;
     const action = resolveSplitShortcut(event, isMacPlatform(navigator.platform));
     if (action === null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (action === "close") {
-      unpairSplitThread(primaryServerRef);
+
+    if (action === "close-active") {
+      if (isDraftSplit) {
+        setPendingDraftSplit(null);
+        return;
+      }
+      if (primaryServerRef === null || activeServerSplit === null) return;
+      const nextPrimary =
+        activeServerSplit.group.threads.length > 2
+          ? (activeServerSplit.group.threads.find(
+              (member) => scopedThreadKey(member) !== scopedThreadKey(primaryServerRef),
+            ) ?? null)
+          : null;
+      removeThreadFromSplit(primaryServerRef);
+      if (nextPrimary !== null) {
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(nextPrimary),
+        });
+      }
       return;
     }
-    if (action === "swap") {
-      swapSplitPair(primaryServerRef);
+
+    if (action === "rotate") {
+      if (!isDraftSplit && primaryServerRef !== null) {
+        rotateSplitGroup(primaryServerRef);
+      }
       return;
     }
-    const targetSide: SplitSide = action === "focus-left" ? "left" : "right";
-    const target = containerRef.current?.querySelector<HTMLElement>(
-      `[data-split-pane="${targetSide}"] [contenteditable="true"], [data-split-pane="${targetSide}"] textarea`,
-    );
-    target?.focus();
+
+    const activeEl = document.activeElement;
+    const activePaneEl =
+      activeEl instanceof HTMLElement
+        ? activeEl.closest<HTMLElement>("[data-split-pane-index]")
+        : null;
+    const currentIndex =
+      activePaneEl !== null
+        ? Number.parseInt(activePaneEl.dataset.splitPaneIndex ?? "", 10)
+        : lastFocusedPaneRef.current;
+    const safeCurrent =
+      Number.isFinite(currentIndex) && currentIndex >= 0 && currentIndex < paneCount
+        ? currentIndex
+        : 0;
+    const nextIndex =
+      action === "focus-prev"
+        ? (safeCurrent - 1 + paneCount) % paneCount
+        : (safeCurrent + 1) % paneCount;
+    focusComposerInPane(nextIndex);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles split-view keyboard shortcuts while a split pair is active
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles split-view keyboard shortcuts while a split group is active
   useEffect(() => {
     if (background || !hasSplit) return;
     window.addEventListener("keydown", handleSplitShortcut, true);
@@ -405,23 +631,26 @@ export function SplitThreadWorkspace({
     };
   }, [background, hasSplit]);
 
-  const handleDividerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+  const handleDividerPointerDown = (
+    dividerIndex: number,
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (event.button !== 0 || isDraftSplit || primaryServerRef === null) return;
     const container = containerRef.current;
     if (!container) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    setResizing(true);
+    setResizingDivider(dividerIndex);
     const updateFromClientX = (clientX: number) => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
-      setSplitRatio((clientX - rect.left) / rect.width);
+      resizeSplitGroupDivider(primaryServerRef, dividerIndex, (clientX - rect.left) / rect.width);
     };
     const onPointerMove = (moveEvent: PointerEvent) => {
       updateFromClientX(moveEvent.clientX);
     };
     const onPointerUp = () => {
-      setResizing(false);
+      setResizingDivider(null);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
@@ -431,83 +660,105 @@ export function SplitThreadWorkspace({
     window.addEventListener("pointercancel", onPointerUp);
   };
 
+  const incomingInsertPreview =
+    !background && !isDraftSplit && paneCount < MAX_SPLIT_PANES && dragPreview?.kind === "insert"
+      ? dragPreview
+      : null;
+  const incomingSlotIndices =
+    !background && !isDraftSplit && paneCount < MAX_SPLIT_PANES
+      ? Array.from({ length: paneCount + 1 }, (_, index) => index)
+      : [];
+  const overlayPreview =
+    !background &&
+    hasSplit &&
+    dragPreview !== null &&
+    (dragPreview.kind === "replace" || dragPreview.kind === "move")
+      ? dragPreview
+      : null;
+
   return (
     <SidebarInset
       ref={containerRef}
       {...(background ? {} : { [SPLIT_WORKSPACE_ATTRIBUTE]: "true" })}
       className={cn(
         "relative flex h-svh min-h-0 flex-row overflow-hidden overscroll-y-none md:h-dvh",
-        resizing && "select-none",
+        resizingDivider !== null && "select-none",
       )}
       inert={background}
     >
-      {!hasSplit && !background ? (
+      {incomingSlotIndices.map((slotIndex) => (
         <SplitIncomingSlot
-          side="left"
-          active={showLeftIncoming}
-          widthPercent={leftPercent}
-          title={incomingOpenPreview?.title ?? ""}
+          key={`incoming-slot-${slotIndex}`}
+          insertIndex={slotIndex}
+          totalAfterInsert={paneCount + 1}
+          active={incomingInsertPreview?.insertIndex === slotIndex}
+          title={incomingInsertPreview?.title ?? ""}
         />
-      ) : null}
+      ))}
 
       <div
-        data-split-primary={hasSplit || incomingOpenPreview !== null ? "true" : undefined}
-        data-split-pane={hasSplit ? (activeSplit.side === "left" ? "right" : "left") : undefined}
+        data-split-primary={hasSplit || incomingInsertPreview !== null ? "true" : undefined}
+        data-split-pane-index={primaryIndex}
+        onFocusCapture={() => handleFocusPane(primaryIndex)}
         className={cn(
           "relative flex min-h-0 min-w-0 flex-col overflow-hidden",
-          hasSplit
-            ? activeSplit.side === "left"
-              ? "order-3 flex-1"
-              : "order-1 shrink-0"
-            : "order-2 flex-1",
-          showLeftIncoming && "border-l border-border/60",
-          showRightIncoming && "border-r border-border/60",
+          incomingInsertPreview !== null &&
+            incomingInsertPreview.insertIndex <= primaryIndex &&
+            "border-l border-border/60",
+          incomingInsertPreview !== null &&
+            incomingInsertPreview.insertIndex > primaryIndex &&
+            "border-r border-border/60",
         )}
-        style={hasSplit && activeSplit.side === "right" ? { width: `${leftPercent}%` } : undefined}
+        style={{
+          order: paneOrder(primaryIndex),
+          flex: `${ratios[primaryIndex] ?? 1} 1 0%`,
+        }}
       >
         <ThreadRouteView target={primaryTarget} background={background} bare />
       </div>
 
-      {!hasSplit && !background ? (
-        <SplitIncomingSlot
-          side="right"
-          active={showRightIncoming}
-          widthPercent={rightPercent}
-          title={incomingOpenPreview?.title ?? ""}
-        />
-      ) : null}
+      {hasSplit
+        ? Array.from({ length: paneCount - 1 }, (_, dividerIndex) => (
+            <div
+              key={`divider-${dividerIndex}`}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={gt`Resize split view`}
+              onPointerDown={(event) => handleDividerPointerDown(dividerIndex, event)}
+              onDoubleClick={() => {
+                if (!isDraftSplit && primaryServerRef !== null) {
+                  resetSplitGroupRatios(primaryServerRef);
+                }
+              }}
+              className={cn(
+                "group relative z-20 w-px shrink-0 cursor-col-resize bg-border/70 transition-colors hover:bg-primary/60",
+                resizingDivider === dividerIndex && "bg-primary",
+              )}
+              style={{ order: dividerOrder(dividerIndex) }}
+            >
+              <span aria-hidden="true" className="absolute inset-y-0 -left-1 -right-1" />
+            </div>
+          ))
+        : null}
 
-      {hasSplit ? (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={gt`Resize split view`}
-          onPointerDown={handleDividerPointerDown}
-          onDoubleClick={resetSplitRatio}
-          className={cn(
-            "group relative order-2 z-20 w-px shrink-0 cursor-col-resize bg-border/70 transition-colors hover:bg-primary/60",
-            resizing && "bg-primary",
-          )}
-        >
-          <span aria-hidden="true" className="absolute inset-y-0 -left-1 -right-1" />
-        </div>
-      ) : null}
-
-      {hasSplit ? (
+      {secondaryPanes.map(({ threadRef, index }) => (
         <SplitSecondaryPane
-          threadRef={activeSplit.threadRef}
-          side={activeSplit.side}
-          leftPercent={leftPercent}
+          key={scopedThreadKey(threadRef)}
+          threadRef={threadRef}
+          paneIndex={index}
+          ratio={ratios[index] ?? 1 / paneCount}
+          paneCount={paneCount}
+          isDraftSplit={isDraftSplit}
           background={background}
+          onFocusPane={handleFocusPane}
+          onReferencePane={handleReferencePane}
+          onNewThreadInSplit={handleNewThreadInSplit}
+          onClosePane={handleClosePane}
         />
-      ) : null}
+      ))}
 
-      {hasSplit && dragPreview !== null && !background ? (
-        <SplitDropOverlay
-          preview={dragPreview}
-          leftPercent={leftPercent}
-          rightPercent={rightPercent}
-        />
+      {overlayPreview !== null ? (
+        <SplitDropOverlay preview={overlayPreview} ratios={ratios} />
       ) : null}
     </SidebarInset>
   );

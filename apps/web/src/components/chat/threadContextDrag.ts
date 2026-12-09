@@ -6,24 +6,25 @@ import {
   clearSplitDragPreview,
   getSplitThreadSnapshot,
   getSplitWorkspaceHandler,
-  pairSplitThreads,
-  replacePrimaryInSplit,
+  insertSplitThread,
+  moveSplitPane,
+  previewFromWorkspaceDropAction,
+  removeThreadFromSplit,
+  replaceSplitPane,
   setSplitDragPreview,
-  swapSplitPair,
-  type SplitDragPreview,
 } from "../../splitThreadStore";
 import {
-  resolveActiveSplitForPrimary,
-  resolveSplitActionOnDrop,
-  resolveSplitDropSide,
+  findSplitGroupForThread,
+  resolveActiveSplitGroup,
   resolveThreadOnThreadSplitDrop,
-  type SplitDropAction,
-  type SplitSide,
+  resolveWorkspaceSplitDropAction,
+  type WorkspaceSplitDropAction,
 } from "../../splitThreadStore.logic";
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
 export const SPLIT_WORKSPACE_ATTRIBUTE = "data-split-workspace";
+export const SPLIT_CARD_ATTRIBUTE = "data-sidebar-split-pair";
 
 export function useThreadContextDrop(
   targetRef: RefObject<EventTarget | null>,
@@ -58,8 +59,12 @@ const THREAD_ITEM_ATTRIBUTE = "data-thread-item";
 const SPLIT_THREAD_OVER_ATTRIBUTE = "data-split-thread-over";
 
 export type ThreadDragSplitPreview =
-  | Pick<SplitDragPreview, "side" | "action">
-  | { readonly action: "pair-thread" };
+  | { readonly kind: "insert"; readonly insertIndex: number }
+  | { readonly kind: "replace"; readonly targetIndex: number }
+  | { readonly kind: "move"; readonly toIndex: number }
+  | { readonly kind: "pair-thread" }
+  | { readonly kind: "reorder-thread" }
+  | { readonly kind: "detach-thread" };
 
 export interface ThreadContextDragGhost {
   readonly x: number;
@@ -72,6 +77,7 @@ export interface ThreadContextDragGhost {
 export interface SidebarThreadSplitHover {
   readonly targetKey: string;
   readonly draggedTitle: string;
+  readonly mode: "pair" | "reorder";
 }
 
 let ghost: ThreadContextDragGhost | null = null;
@@ -89,7 +95,8 @@ function setGhost(next: ThreadContextDragGhost | null) {
 function setThreadSplitHover(next: SidebarThreadSplitHover | null) {
   if (
     threadSplitHover?.targetKey === next?.targetKey &&
-    threadSplitHover?.draggedTitle === next?.draggedTitle
+    threadSplitHover?.draggedTitle === next?.draggedTitle &&
+    threadSplitHover?.mode === next?.mode
   ) {
     return;
   }
@@ -114,7 +121,10 @@ export function useSidebarThreadSplitHover(threadKey: string): string | null {
       threadSplitHoverListeners.add(listener);
       return () => threadSplitHoverListeners.delete(listener);
     },
-    () => (threadSplitHover?.targetKey === threadKey ? threadSplitHover.draggedTitle : null),
+    () =>
+      threadSplitHover?.targetKey === threadKey && threadSplitHover.mode === "pair"
+        ? threadSplitHover.draggedTitle
+        : null,
     () => null,
   );
 }
@@ -137,10 +147,23 @@ function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
   );
 }
 
+function isPointInsideSplitCard(point: { x: number; y: number }): boolean {
+  return (
+    document
+      .elementFromPoint(point.x, point.y)
+      ?.closest<HTMLElement>(`[${SPLIT_CARD_ATTRIBUTE}]`) != null
+  );
+}
+
 function findThreadSplitTarget(
   point: { x: number; y: number },
   draggedRef: ScopedThreadRef | null,
-): { readonly element: HTMLElement; readonly threadRef: ScopedThreadRef } | null {
+  fromSplitCard: boolean,
+): {
+  readonly element: HTMLElement;
+  readonly threadRef: ScopedThreadRef;
+  readonly mode: "pair" | "reorder";
+} | null {
   if (draggedRef === null) return null;
   const element =
     document
@@ -155,19 +178,23 @@ function findThreadSplitTarget(
     draggedRef,
     targetRef,
     primaryRef: getSplitWorkspaceHandler()?.getPrimaryRef() ?? null,
-    pairs: getSplitThreadSnapshot().pairs,
+    groups: getSplitThreadSnapshot().groups,
+    reorderWithinSameGroup: fromSplitCard,
   });
   if (action.kind === "noop") return null;
-  return { element, threadRef: targetRef };
+  return {
+    element,
+    threadRef: targetRef,
+    mode: action.kind === "move" ? "reorder" : "pair",
+  };
 }
 
 function resolveWorkspaceSplitDrop(
   point: { x: number; y: number },
   singleThreadRef: ScopedThreadRef | null,
 ): {
-  readonly side: SplitSide;
   readonly primaryRef: ScopedThreadRef;
-  readonly action: SplitDropAction;
+  readonly action: WorkspaceSplitDropAction;
 } | null {
   if (singleThreadRef === null) return null;
   const handler = getSplitWorkspaceHandler();
@@ -176,23 +203,25 @@ function resolveWorkspaceSplitDrop(
   if (primaryRef === null) return null;
   const workspace = document.querySelector<HTMLElement>(`[${SPLIT_WORKSPACE_ATTRIBUTE}="true"]`);
   if (workspace === null) return null;
-  const side = resolveSplitDropSide(point, workspace.getBoundingClientRect());
-  if (side === null) return null;
-  const currentSplit = resolveActiveSplitForPrimary(getSplitThreadSnapshot().pairs, primaryRef);
-  const action = resolveSplitActionOnDrop({
+  const activeSplit = resolveActiveSplitGroup(getSplitThreadSnapshot().groups, primaryRef);
+  const action = resolveWorkspaceSplitDropAction({
+    point,
+    rect: workspace.getBoundingClientRect(),
     draggedRef: singleThreadRef,
-    dropSide: side,
     primaryRef,
-    currentSplit,
+    activeGroup: activeSplit?.group ?? null,
   });
-  return { side, primaryRef, action };
+  return { primaryRef, action };
 }
 
 export function moveThreadContextDrag(
   point: { x: number; y: number },
   label: { title: string; count: number },
   threads?: ReadonlyArray<ScopedThreadRef>,
-  options?: { readonly allowThreadTarget?: boolean },
+  options?: {
+    readonly allowThreadTarget?: boolean;
+    readonly fromSplitCard?: boolean;
+  },
 ) {
   const target = findDropTarget(point);
   if (target !== overTarget) {
@@ -202,32 +231,50 @@ export function moveThreadContextDrag(
   }
 
   const singleThreadRef = threads?.length === 1 ? (threads[0] ?? null) : null;
+  const fromSplitCard = options?.fromSplitCard === true;
   const threadTarget =
     target === null && options?.allowThreadTarget
-      ? findThreadSplitTarget(point, singleThreadRef)
+      ? findThreadSplitTarget(point, singleThreadRef, fromSplitCard)
       : null;
   setOverThreadTarget(threadTarget?.element ?? null);
   setThreadSplitHover(
     threadTarget !== null
-      ? { targetKey: scopedThreadKey(threadTarget.threadRef), draggedTitle: label.title }
+      ? {
+          targetKey: scopedThreadKey(threadTarget.threadRef),
+          draggedTitle: label.title,
+          mode: threadTarget.mode,
+        }
       : null,
   );
 
   let splitPreview: ThreadDragSplitPreview | null = null;
   if (threadTarget !== null) {
     clearSplitDragPreview();
-    splitPreview = { action: "pair-thread" };
+    splitPreview =
+      threadTarget.mode === "reorder" ? { kind: "reorder-thread" } : { kind: "pair-thread" };
   } else if (target === null && singleThreadRef !== null) {
     const resolved = resolveWorkspaceSplitDrop(point, singleThreadRef);
-    if (resolved !== null && resolved.action.kind !== "noop") {
-      splitPreview = { side: resolved.side, action: resolved.action.kind };
-      setSplitDragPreview({
-        side: resolved.side,
-        action: resolved.action.kind,
-        title: label.title,
-      });
+    const workspacePreview =
+      resolved !== null ? previewFromWorkspaceDropAction(resolved.action, label.title) : null;
+    if (workspacePreview !== null) {
+      setSplitDragPreview(workspacePreview);
+      if (workspacePreview.kind === "insert") {
+        splitPreview = { kind: "insert", insertIndex: workspacePreview.insertIndex };
+      } else if (workspacePreview.kind === "replace") {
+        splitPreview = { kind: "replace", targetIndex: workspacePreview.targetIndex };
+      } else {
+        splitPreview = { kind: "move", toIndex: workspacePreview.toIndex };
+      }
     } else {
       clearSplitDragPreview();
+      if (
+        fromSplitCard &&
+        options?.allowThreadTarget &&
+        !isPointInsideSplitCard(point) &&
+        findSplitGroupForThread(getSplitThreadSnapshot().groups, singleThreadRef) !== null
+      ) {
+        splitPreview = { kind: "detach-thread" };
+      }
     }
   } else {
     clearSplitDragPreview();
@@ -250,6 +297,7 @@ export function dropThreadContext(
   threads: ReadonlyArray<ThreadContextDropRef>,
   options?: {
     readonly allowThreadTarget?: boolean;
+    readonly fromSplitCard?: boolean;
     readonly onNavigate?: (threadRef: ScopedThreadRef) => void;
   },
 ): boolean {
@@ -268,37 +316,72 @@ export function dropThreadContext(
     environmentId: singleRef.environmentId,
     threadId: singleRef.threadId,
   };
+  const fromSplitCard = options?.fromSplitCard === true;
+  const navigate = options?.onNavigate ?? getSplitWorkspaceHandler()?.replacePrimary;
+
   if (options?.allowThreadTarget) {
-    const threadTarget = findThreadSplitTarget(point, draggedRef);
+    const threadTarget = findThreadSplitTarget(point, draggedRef, fromSplitCard);
     if (threadTarget !== null) {
       const action = resolveThreadOnThreadSplitDrop({
         draggedRef,
         targetRef: threadTarget.threadRef,
         primaryRef: getSplitWorkspaceHandler()?.getPrimaryRef() ?? null,
-        pairs: getSplitThreadSnapshot().pairs,
+        groups: getSplitThreadSnapshot().groups,
+        reorderWithinSameGroup: fromSplitCard,
       });
-      if (action.kind === "pair") {
-        pairSplitThreads(action.left, action.right, "right");
-        if (action.navigateTo !== null) {
-          const navigate = options.onNavigate ?? getSplitWorkspaceHandler()?.replacePrimary;
-          navigate?.(action.navigateTo);
-        }
-        return true;
+      switch (action.kind) {
+        case "insert":
+          insertSplitThread(action.anchorRef, action.incomingRef, action.insertIndex);
+          if (action.navigateTo !== null) navigate?.(action.navigateTo);
+          return true;
+        case "replace":
+          replaceSplitPane(action.targetRef, action.replacementRef);
+          if (action.navigateTo !== null) navigate?.(action.navigateTo);
+          return true;
+        case "move":
+          moveSplitPane(action.threadRef, action.toIndex);
+          return true;
+        case "focus":
+          navigate?.(action.threadRef);
+          return true;
+        case "noop":
+          break;
       }
+    } else if (
+      fromSplitCard &&
+      !isPointInsideSplitCard(point) &&
+      findSplitGroupForThread(getSplitThreadSnapshot().groups, draggedRef) !== null
+    ) {
+      removeThreadFromSplit(draggedRef);
+      return true;
     }
   }
+
   const resolved = resolveWorkspaceSplitDrop(point, draggedRef);
   if (resolved === null || resolved.action.kind === "noop") return false;
   switch (resolved.action.kind) {
-    case "open":
-      pairSplitThreads(resolved.primaryRef, resolved.action.threadRef, resolved.action.side);
+    case "insert":
+      insertSplitThread(
+        resolved.primaryRef,
+        resolved.action.threadRef,
+        resolved.action.insertIndex,
+      );
       return true;
-    case "replace-primary":
-      replacePrimaryInSplit(resolved.primaryRef, resolved.action.threadRef);
-      getSplitWorkspaceHandler()?.replacePrimary(resolved.action.threadRef);
+    case "replace": {
+      const activeSplit = resolveActiveSplitGroup(
+        getSplitThreadSnapshot().groups,
+        resolved.primaryRef,
+      );
+      const targetRef = activeSplit?.group.threads[resolved.action.targetIndex] ?? null;
+      if (targetRef === null) return false;
+      replaceSplitPane(targetRef, resolved.action.threadRef);
+      if (scopedThreadKey(targetRef) === scopedThreadKey(resolved.primaryRef)) {
+        navigate?.(resolved.action.threadRef);
+      }
       return true;
-    case "swap":
-      swapSplitPair(resolved.primaryRef);
+    }
+    case "move":
+      moveSplitPane(resolved.action.threadRef, resolved.action.toIndex);
       return true;
   }
 }

@@ -7,16 +7,25 @@ import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   getSplitThreadSnapshot,
-  pairSplitThreads,
-  unpairSplitThread,
+  insertSplitThread,
+  removeThreadFromSplit,
+  setPendingDraftSplit,
   useSplitThreadState,
 } from "../splitThreadStore";
 import {
-  partitionSidebarSplitPairs,
-  resolveActiveSplitForPrimary,
+  findSplitGroupForThread,
+  groupContainsThread,
+  MAX_SPLIT_PANES,
+  partitionSidebarSplitGroups,
+  resolveActiveSplitGroup,
   resolveSplitActionOnAltClick,
 } from "../splitThreadStore.logic";
-import { SidebarSplitPairsBlock } from "./sidebar/SidebarSplitPairsBlock";
+import { SidebarLiveAgentsStrip } from "./sidebar/SidebarLiveAgentsStrip";
+import {
+  isSplitCardDragId,
+  SidebarSplitPairsBlock,
+  unwrapSplitCardDragId,
+} from "./sidebar/SidebarSplitPairsBlock";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -1507,7 +1516,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
 
-  const { pairs: splitPairs } = useSplitThreadState();
+  const { groups: splitGroups } = useSplitThreadState();
   const folderKeyByThreadKey = new Map<string, string>();
   if (projectFolders !== null) {
     for (const folder of projectFolders) {
@@ -1525,7 +1534,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     }
   }
-  const partitionedSplitPairs = partitionSidebarSplitPairs(splitPairs, folderKeyByThreadKey);
+  const partitionedSplitGroups = partitionSidebarSplitGroups(splitGroups, folderKeyByThreadKey);
 
   const setThreadGroups = useSetThreadGroups();
   const logicalProjectKeys = new Map(
@@ -1752,26 +1761,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setSearchHighlightKey(null);
   };
   const handleAltClickSplit = (threadRef: ScopedThreadRef) => {
-    const currentSplit = resolveActiveSplitForPrimary(
-      getSplitThreadSnapshot().pairs,
-      routeThreadRef,
-    );
+    const activeSplit = resolveActiveSplitGroup(getSplitThreadSnapshot().groups, routeThreadRef);
     const action = resolveSplitActionOnAltClick({
       clickedRef: threadRef,
       primaryRef: routeThreadRef,
-      currentSplit,
+      activeGroup: activeSplit?.group ?? null,
     });
     switch (action.kind) {
-      case "open":
+      case "insert":
         if (routeThreadRef !== null) {
-          pairSplitThreads(routeThreadRef, action.threadRef, action.side);
+          insertSplitThread(routeThreadRef, action.threadRef);
         }
         if (isMobile) setOpenMobile(false);
         break;
-      case "close":
-        if (routeThreadRef !== null) {
-          unpairSplitThread(routeThreadRef);
-        }
+      case "remove":
+        removeThreadFromSplit(action.threadRef);
         break;
       case "navigate":
         navigateToThread(action.threadRef);
@@ -1780,6 +1784,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         break;
     }
   };
+  const handleAltClickSplitStable = useStableCallback(handleAltClickSplit);
+  const handleNewThreadInSplit = useStableCallback(
+    (anchorRef: ScopedThreadRef, projectRef: ScopedProjectRef) => {
+      if (isMobile) setOpenMobile(false);
+      void (async () => {
+        const created = await handleNewThread(projectRef);
+        if (!created) return;
+        setPendingDraftSplit({
+          draftId: created.draftId,
+          anchorRef,
+          promisedRef: scopeThreadRef(projectRef.environmentId, created.threadId),
+        });
+      })();
+    },
+  );
   const selectThreadSearchResult = (thread: EnvironmentThreadShell, event?: ReactMouseEvent) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     const ref = scopeThreadRef(thread.environmentId, thread.id);
@@ -2101,8 +2120,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   };
   const contextDragThreads = (): ReadonlyArray<ScopedThreadRef> => {
-    const key = contextDragKeyRef.current;
-    if (key === null) return [];
+    const rawKey = contextDragKeyRef.current;
+    if (rawKey === null) return [];
+    const fromSplitCard = isSplitCardDragId(rawKey);
+    const key = unwrapSplitCardDragId(rawKey);
+    if (fromSplitCard) {
+      const ref = parseScopedThreadKey(key);
+      return ref ? [ref] : [];
+    }
     const members = groupDragThreads(key);
     if (members.length > 0)
       return members.map((member) => scopeThreadRef(member.environmentId, member.id));
@@ -2130,8 +2155,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     modifiers?: { altKey: boolean },
   ) => {
     const outsideList = pointerOutsideThreadList(point);
-    const dragKey = contextDragKeyRef.current ?? "";
+    const rawDragKey = contextDragKeyRef.current ?? "";
+    const fromSplitCard = isSplitCardDragId(rawDragKey);
+    const dragKey = unwrapSplitCardDragId(rawDragKey);
     const listCannotReorder =
+      fromSplitCard ||
       searchResultsListRef.current !== null ||
       projectFoldersActiveRef.current ||
       sectionByThreadKeyRef.current.get(dragKey) === "working";
@@ -2160,6 +2188,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       gt`Thread`;
     moveThreadContextDragGhost(point, { title, count: threads.length }, threads, {
       allowThreadTarget,
+      fromSplitCard,
     });
     return true;
   };
@@ -2168,8 +2197,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     modifiers?: { altKey: boolean },
   ) => {
     const outsideList = pointerOutsideThreadList(point);
-    const dragKey = contextDragKeyRef.current ?? "";
+    const rawDragKey = contextDragKeyRef.current ?? "";
+    const fromSplitCard = isSplitCardDragId(rawDragKey);
+    const dragKey = unwrapSplitCardDragId(rawDragKey);
     const listCannotReorder =
+      fromSplitCard ||
       searchResultsListRef.current !== null ||
       projectFoldersActiveRef.current ||
       sectionByThreadKeyRef.current.get(dragKey) === "working";
@@ -2178,6 +2210,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (outsideList) restoreDragScroll();
     dropThreadContext(point, contextDragThreads(), {
       allowThreadTarget,
+      fromSplitCard,
       onNavigate: (threadRef) => navigateToThreadRef.current(threadRef),
     });
     return true;
@@ -3247,12 +3280,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const groups = joinableGroups([thread]);
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
-        const activeSplit = resolveActiveSplitForPrimary(
-          getSplitThreadSnapshot().pairs,
-          routeThreadRef,
-        );
+        const splitSnapshotGroups = getSplitThreadSnapshot().groups;
+        const activeSplit = resolveActiveSplitGroup(splitSnapshotGroups, routeThreadRef);
         const isSplitWithActive =
-          activeSplit !== null && scopedThreadKey(activeSplit.threadRef) === threadKey;
+          activeSplit !== null && groupContainsThread(activeSplit.group, threadRef);
+        const targetGroup = findSplitGroupForThread(splitSnapshotGroups, threadRef);
+        const canNewThreadInSplit =
+          targetGroup === null || targetGroup.threads.length < MAX_SPLIT_PANES;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -3295,6 +3329,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               isPoppedOut: wasPoppedOut,
               canSplit: routeThreadRef !== null && scopedThreadKey(routeThreadRef) !== threadKey,
               isSplitWithActive,
+              canNewThreadInSplit,
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -3384,11 +3419,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "split":
             if (routeThreadRef === null) return;
             if (isSplitWithActive) {
-              unpairSplitThread(routeThreadRef);
+              removeThreadFromSplit(threadRef);
             } else {
-              pairSplitThreads(routeThreadRef, threadRef, activeSplit?.side ?? "right");
+              insertSplitThread(routeThreadRef, threadRef);
               if (isMobile) setOpenMobile(false);
             }
+            return;
+          case "new-thread-in-split":
+            handleNewThreadInSplit(
+              threadRef,
+              scopeProjectRef(thread.environmentId, thread.projectId),
+            );
             return;
           case "settle":
             attemptSettle(threadRef);
@@ -4250,12 +4291,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
-                      <SidebarSplitPairsBlock
-                        key="split-pairs"
-                        pairs={partitionedSplitPairs.topLevelPairs}
+                      <SidebarLiveAgentsStrip
+                        key="live-agents"
+                        threads={threads}
                         routeThreadKey={routeThreadKey}
                         projectByKey={projectByKey}
                         onOpenThread={navigateToThread}
+                        onAltClickThread={handleAltClickSplitStable}
+                      />,
+                      <SidebarSplitPairsBlock
+                        key="split-pairs"
+                        groups={partitionedSplitGroups.topLevelGroups}
+                        routeThreadKey={routeThreadKey}
+                        projectByKey={projectByKey}
+                        onOpenThread={navigateToThread}
+                        onNewThreadInSplit={handleNewThreadInSplit}
                       />,
                       <SidebarDraftBlock
                         key="draft-sessions"
@@ -4379,31 +4429,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );
-                          const folderPairs =
-                            partitionedSplitPairs.pairsByFolderKey.get(folder.group.projectKey) ??
+                          const folderGroups =
+                            partitionedSplitGroups.groupsByFolderKey.get(folder.group.projectKey) ??
                             [];
-                          const visibleFolderPairs = folder.collapsed
-                            ? folderPairs.filter(
-                                (pair) =>
-                                  scopedThreadKey(pair.left) === routeThreadKey ||
-                                  scopedThreadKey(pair.right) === routeThreadKey,
+                          const visibleFolderGroups = folder.collapsed
+                            ? folderGroups.filter((group) =>
+                                group.threads.some(
+                                  (member) => scopedThreadKey(member) === routeThreadKey,
+                                ),
                               )
-                            : folderPairs;
+                            : folderGroups;
                           const groupedKeysInFolder =
-                            visibleFolderPairs.length > 0
-                              ? partitionedSplitPairs.groupedThreadKeysByFolderKey.get(
+                            visibleFolderGroups.length > 0
+                              ? partitionedSplitGroups.groupedThreadKeysByFolderKey.get(
                                   folder.group.projectKey,
                                 )
                               : undefined;
-                          if (visibleFolderPairs.length > 0) {
+                          if (visibleFolderGroups.length > 0) {
                             items.push(
                               <SidebarSplitPairsBlock
                                 key={`project-folder-splits:${folder.group.projectKey}`}
-                                pairs={visibleFolderPairs}
+                                groups={visibleFolderGroups}
                                 routeThreadKey={routeThreadKey}
                                 projectByKey={projectByKey}
                                 inFolder
                                 onOpenThread={navigateToThread}
+                                onNewThreadInSplit={handleNewThreadInSplit}
                               />,
                             );
                           }

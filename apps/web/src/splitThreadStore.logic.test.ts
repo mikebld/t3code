@@ -3,20 +3,22 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  clampSplitRatio,
-  partitionSidebarSplitPairs,
-  removeSplitPairForThread,
-  replacePrimaryInSplitPairs,
-  resolveActiveSplitForPrimary,
+  dissolveSplitGroupForThread,
+  equalSplitRatios,
+  insertThreadIntoSplitGroups,
+  movePaneInSplitGroup,
+  normalizeSplitRatios,
+  partitionSidebarSplitGroups,
+  removeThreadFromSplitGroups,
+  replacePaneInSplitGroups,
+  resizeSplitDivider,
+  resolveActiveSplitGroup,
   resolveSplitActionOnAltClick,
-  resolveSplitActionOnDrop,
-  resolveSplitDropSide,
   resolveSplitShortcut,
   resolveThreadOnThreadSplitDrop,
-  swapSplitPairForThread,
-  upsertSplitPair,
-  type SplitPair,
-  type SplitThreadState,
+  resolveWorkspaceSplitDropAction,
+  rotateSplitGroupForThread,
+  type SplitGroup,
 } from "./splitThreadStore.logic";
 
 const ENV_A = EnvironmentId.make("env-a");
@@ -26,167 +28,167 @@ const THREAD_C = scopeThreadRef(ENV_A, ThreadId.make("thread-c"));
 const THREAD_D = scopeThreadRef(ENV_A, ThreadId.make("thread-d"));
 
 describe("splitThreadStore.logic", () => {
-  it("clamps split ratio within [0.25, 0.75] and falls back to 0.5", () => {
-    expect(clampSplitRatio(0.5)).toBe(0.5);
-    expect(clampSplitRatio(0.1)).toBe(0.25);
-    expect(clampSplitRatio(0.95)).toBe(0.75);
-    expect(clampSplitRatio(Number.NaN)).toBe(0.5);
-    expect(clampSplitRatio(Number.POSITIVE_INFINITY)).toBe(0.5);
+  it("normalizes ratios and resizes adjacent panes while holding non-adjacent panes fixed", () => {
+    expect(equalSplitRatios(2)).toEqual([0.5, 0.5]);
+    expect(normalizeSplitRatios([0.05, 0.95], 2)[0]).toBeGreaterThanOrEqual(0.17);
+
+    const thirds = equalSplitRatios(3);
+    const resizedFirst = resizeSplitDivider(thirds, 0, 0.5);
+    expect(resizedFirst[0]).toBeCloseTo(0.4667, 3);
+    expect(resizedFirst[1]).toBeCloseTo(0.2, 3);
+    expect(resizedFirst[2]).toBeCloseTo(1 / 3, 4);
+
+    const resizedSecond = resizeSplitDivider(thirds, 1, 0.75);
+    expect(resizedSecond[0]).toBeCloseTo(1 / 3, 4);
+    expect(resizedSecond[1]).toBeCloseTo(0.4167, 3);
+    expect(resizedSecond[2]).toBeCloseTo(0.25, 3);
   });
 
-  it("resolves drop side relative to the workspace rect", () => {
-    const rect = { left: 260, top: 0, width: 1000, height: 800 };
-    expect(resolveSplitDropSide({ x: 259, y: 400 }, rect)).toBeNull();
-    expect(resolveSplitDropSide({ x: 1261, y: 400 }, rect)).toBeNull();
-    expect(resolveSplitDropSide({ x: 300, y: 400 }, rect)).toBe("left");
-    expect(resolveSplitDropSide({ x: 759, y: 400 }, rect)).toBe("left");
-    expect(resolveSplitDropSide({ x: 760, y: 400 }, rect)).toBe("right");
-    expect(resolveSplitDropSide({ x: 1200, y: 400 }, rect)).toBe("right");
+  it("grows a 2-pane split into a 3-pane split, removes one pane back to 2, and dissolves cleanly", () => {
+    let groups: readonly SplitGroup[] = insertThreadIntoSplitGroups([], THREAD_A, THREAD_B, 1);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.threads).toEqual([THREAD_A, THREAD_B]);
+
+    // Insert 3rd thread in the middle -> [A, C, B]
+    groups = insertThreadIntoSplitGroups(groups, THREAD_A, THREAD_C, 1);
+    expect(groups[0]!.threads).toEqual([THREAD_A, THREAD_C, THREAD_B]);
+    expect(groups[0]!.ratios).toHaveLength(3);
+
+    // Returning to any of A, B, or C restores the full 3-pane group.
+    expect(resolveActiveSplitGroup(groups, THREAD_B)?.primaryIndex).toBe(2);
+    expect(resolveActiveSplitGroup(groups, THREAD_D)).toBeNull();
+
+    // Removing 1 pane drops cleanly back to 2 panes with [0.5, 0.5].
+    groups = removeThreadFromSplitGroups(groups, THREAD_C);
+    expect(groups[0]!.threads).toEqual([THREAD_A, THREAD_B]);
+    expect(groups[0]!.ratios).toEqual([0.5, 0.5]);
+
+    // Removing another pane dissolves the 2-pane group.
+    groups = removeThreadFromSplitGroups(groups, THREAD_B);
+    expect(groups).toEqual([]);
   });
 
-  it("persists split pairs and restores exact left/right order when returning to either thread", () => {
-    const pairs = upsertSplitPair([], THREAD_A, THREAD_B, "right");
-    expect(pairs).toEqual([{ left: THREAD_A, right: THREAD_B }]);
+  it("replaces, reorders, rotates, and dissolves split groups", () => {
+    let groups: readonly SplitGroup[] = insertThreadIntoSplitGroups([], THREAD_A, THREAD_B, 1);
+    groups = insertThreadIntoSplitGroups(groups, THREAD_A, THREAD_C, 2);
+    expect(groups[0]!.threads).toEqual([THREAD_A, THREAD_B, THREAD_C]);
 
-    // Switching away to C exits split view while keeping (A, B) saved.
-    expect(resolveActiveSplitForPrimary(pairs, THREAD_C)).toBeNull();
+    // Reorder C to index 0 -> [C, A, B]
+    groups = movePaneInSplitGroup(groups, THREAD_C, 0);
+    expect(groups[0]!.threads).toEqual([THREAD_C, THREAD_A, THREAD_B]);
 
-    // Returning to A puts B on the right.
-    expect(resolveActiveSplitForPrimary(pairs, THREAD_A)).toEqual({
-      threadRef: THREAD_B,
-      side: "right",
-    });
+    // Rotate -> [A, B, C]
+    groups = rotateSplitGroupForThread(groups, THREAD_A);
+    expect(groups[0]!.threads).toEqual([THREAD_A, THREAD_B, THREAD_C]);
 
-    // Returning to B keeps A on the left (same visual order).
-    expect(resolveActiveSplitForPrimary(pairs, THREAD_B)).toEqual({
-      threadRef: THREAD_A,
-      side: "left",
-    });
+    // Replace B with D -> [A, D, C]
+    groups = replacePaneInSplitGroups(groups, THREAD_B, THREAD_D);
+    expect(groups[0]!.threads).toEqual([THREAD_A, THREAD_D, THREAD_C]);
+
+    // Dissolve removes entire group.
+    expect(dissolveSplitGroupForThread(groups, THREAD_D)).toEqual([]);
   });
 
-  it("keeps multiple independent pairs and ensures each thread belongs to at most one pair", () => {
-    let pairs: readonly SplitPair[] = upsertSplitPair([], THREAD_A, THREAD_B, "right");
-    pairs = upsertSplitPair(pairs, THREAD_C, THREAD_D, "left");
-    expect(pairs).toEqual([
-      { left: THREAD_D, right: THREAD_C },
-      { left: THREAD_A, right: THREAD_B },
-    ]);
+  it("resolves workspace drop zones for 1-pane, 2-pane (insert left/middle/right), and 3-pane (replace/move)", () => {
+    const rect = { left: 0, top: 0, width: 900, height: 600 };
 
-    // Pairing A with D dissolves both old pairs and creates (A, D).
-    pairs = upsertSplitPair(pairs, THREAD_A, THREAD_D, "right");
-    expect(pairs).toEqual([{ left: THREAD_A, right: THREAD_D }]);
-  });
-
-  it("replaces primary side, swaps sides, and unpairs cleanly", () => {
-    let pairs: readonly SplitPair[] = upsertSplitPair([], THREAD_A, THREAD_B, "right");
-    pairs = replacePrimaryInSplitPairs(pairs, THREAD_A, THREAD_C);
-    expect(pairs).toEqual([{ left: THREAD_C, right: THREAD_B }]);
-
-    pairs = swapSplitPairForThread(pairs, THREAD_C);
-    expect(pairs).toEqual([{ left: THREAD_B, right: THREAD_C }]);
-
-    pairs = removeSplitPairForThread(pairs, THREAD_B);
-    expect(pairs).toEqual([]);
-  });
-
-  it("opens split on dropped side when currently single-pane", () => {
+    // Single pane: left or right insert.
     expect(
-      resolveSplitActionOnDrop({
+      resolveWorkspaceSplitDropAction({
+        point: { x: 100, y: 300 },
+        rect,
         draggedRef: THREAD_B,
-        dropSide: "right",
         primaryRef: THREAD_A,
-        currentSplit: null,
+        activeGroup: null,
       }),
-    ).toEqual({ kind: "open", threadRef: THREAD_B, side: "right" });
+    ).toEqual({ kind: "insert", threadRef: THREAD_B, insertIndex: 0 });
 
+    // 2-pane: dragging a 3rd thread inserts left (0), middle (1), or right (2).
+    const twoPane: SplitGroup = { threads: [THREAD_A, THREAD_B], ratios: [0.5, 0.5] };
     expect(
-      resolveSplitActionOnDrop({
-        draggedRef: THREAD_B,
-        dropSide: "left",
-        primaryRef: THREAD_A,
-        currentSplit: null,
-      }),
-    ).toEqual({ kind: "open", threadRef: THREAD_B, side: "left" });
-  });
-
-  it("replaces either pane or swaps when already in split mode", () => {
-    const currentSplit: SplitThreadState = { threadRef: THREAD_B, side: "right" };
-
-    expect(
-      resolveSplitActionOnDrop({
+      resolveWorkspaceSplitDropAction({
+        point: { x: 150, y: 300 },
+        rect,
         draggedRef: THREAD_C,
-        dropSide: "right",
         primaryRef: THREAD_A,
-        currentSplit,
+        activeGroup: twoPane,
       }),
-    ).toEqual({ kind: "open", threadRef: THREAD_C, side: "right" });
-
+    ).toEqual({ kind: "insert", threadRef: THREAD_C, insertIndex: 0 });
     expect(
-      resolveSplitActionOnDrop({
+      resolveWorkspaceSplitDropAction({
+        point: { x: 450, y: 300 },
+        rect,
         draggedRef: THREAD_C,
-        dropSide: "left",
         primaryRef: THREAD_A,
-        currentSplit,
+        activeGroup: twoPane,
       }),
-    ).toEqual({ kind: "replace-primary", threadRef: THREAD_C });
-
+    ).toEqual({ kind: "insert", threadRef: THREAD_C, insertIndex: 1 });
     expect(
-      resolveSplitActionOnDrop({
+      resolveWorkspaceSplitDropAction({
+        point: { x: 750, y: 300 },
+        rect,
+        draggedRef: THREAD_C,
+        primaryRef: THREAD_A,
+        activeGroup: twoPane,
+      }),
+    ).toEqual({ kind: "insert", threadRef: THREAD_C, insertIndex: 2 });
+
+    // 3-pane (full): dragging a 4th thread replaces the hovered pane; dragging an existing pane moves it.
+    const threePane: SplitGroup = {
+      threads: [THREAD_A, THREAD_B, THREAD_C],
+      ratios: equalSplitRatios(3),
+    };
+    expect(
+      resolveWorkspaceSplitDropAction({
+        point: { x: 450, y: 300 },
+        rect,
+        draggedRef: THREAD_D,
+        primaryRef: THREAD_A,
+        activeGroup: threePane,
+      }),
+    ).toEqual({ kind: "replace", threadRef: THREAD_D, targetIndex: 1 });
+    expect(
+      resolveWorkspaceSplitDropAction({
+        point: { x: 750, y: 300 },
+        rect,
         draggedRef: THREAD_A,
-        dropSide: "right",
         primaryRef: THREAD_A,
-        currentSplit,
+        activeGroup: threePane,
       }),
-    ).toEqual({ kind: "swap" });
-
-    expect(
-      resolveSplitActionOnDrop({
-        draggedRef: THREAD_B,
-        dropSide: "left",
-        primaryRef: THREAD_A,
-        currentSplit,
-      }),
-    ).toEqual({ kind: "swap" });
+    ).toEqual({ kind: "move", threadRef: THREAD_A, toIndex: 2 });
   });
 
-  it("handles Alt+Click to open, replace, toggle-close, or fall back to navigate", () => {
-    expect(
-      resolveSplitActionOnAltClick({
-        clickedRef: THREAD_B,
-        primaryRef: THREAD_A,
-        currentSplit: null,
-      }),
-    ).toEqual({ kind: "open", threadRef: THREAD_B, side: "right" });
-
-    expect(
-      resolveSplitActionOnAltClick({
-        clickedRef: THREAD_B,
-        primaryRef: THREAD_A,
-        currentSplit: { threadRef: THREAD_B, side: "left" },
-      }),
-    ).toEqual({ kind: "close" });
-
+  it("handles Alt+Click to add a 2nd/3rd pane or toggle-remove an open pane", () => {
+    const twoPane: SplitGroup = { threads: [THREAD_A, THREAD_B], ratios: [0.5, 0.5] };
     expect(
       resolveSplitActionOnAltClick({
         clickedRef: THREAD_C,
         primaryRef: THREAD_A,
-        currentSplit: { threadRef: THREAD_B, side: "left" },
+        activeGroup: twoPane,
       }),
-    ).toEqual({ kind: "open", threadRef: THREAD_C, side: "left" });
+    ).toEqual({ kind: "insert", threadRef: THREAD_C });
+
+    expect(
+      resolveSplitActionOnAltClick({
+        clickedRef: THREAD_B,
+        primaryRef: THREAD_A,
+        activeGroup: twoPane,
+      }),
+    ).toEqual({ kind: "remove", threadRef: THREAD_B });
 
     expect(
       resolveSplitActionOnAltClick({
         clickedRef: THREAD_B,
         primaryRef: null,
-        currentSplit: null,
+        activeGroup: null,
       }),
     ).toEqual({ kind: "navigate", threadRef: THREAD_B });
   });
 
-  it("partitions same-project pairs under their folder and cross-project pairs at top level", () => {
-    const pairs: readonly SplitPair[] = [
-      { left: THREAD_A, right: THREAD_B },
-      { left: THREAD_C, right: THREAD_D },
+  it("partitions same-project 2-pane and 3-pane groups under their folder", () => {
+    const groups: readonly SplitGroup[] = [
+      { threads: [THREAD_A, THREAD_B, THREAD_C], ratios: equalSplitRatios(3) },
+      { threads: [THREAD_A, THREAD_D], ratios: [0.5, 0.5] },
     ];
     const folderKeyByThreadKey = new Map<string, string>([
       [`${ENV_A}:${THREAD_A.threadId}`, "proj:yg"],
@@ -195,14 +197,59 @@ describe("splitThreadStore.logic", () => {
       [`${ENV_A}:${THREAD_D.threadId}`, "proj:grayn"],
     ]);
 
-    const partitioned = partitionSidebarSplitPairs(pairs, folderKeyByThreadKey);
-    expect(partitioned.pairsByFolderKey.get("proj:yg")).toEqual([
-      { left: THREAD_A, right: THREAD_B },
-    ]);
-    expect(partitioned.topLevelPairs).toEqual([{ left: THREAD_C, right: THREAD_D }]);
-    expect(partitioned.groupedThreadKeysByFolderKey.get("proj:yg")).toEqual(
-      new Set([`${ENV_A}:${THREAD_A.threadId}`, `${ENV_A}:${THREAD_B.threadId}`]),
-    );
+    const partitioned = partitionSidebarSplitGroups(groups, folderKeyByThreadKey);
+    expect(partitioned.groupsByFolderKey.get("proj:yg")).toEqual([groups[0]]);
+    expect(partitioned.topLevelGroups).toEqual([groups[1]]);
+    expect(partitioned.groupedThreadKeysByFolderKey.get("proj:yg")?.size).toBe(3);
+  });
+
+  it("resolves thread-on-thread drops to pair, expand to 3 panes, replace at 3, or reorder inside a split card", () => {
+    const twoPane: readonly SplitGroup[] = [{ threads: [THREAD_A, THREAD_B], ratios: [0.5, 0.5] }];
+
+    // Dropping C onto A in a 2-pane group expands to 3 panes.
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_C,
+        targetRef: THREAD_A,
+        primaryRef: THREAD_A,
+        groups: twoPane,
+      }),
+    ).toEqual({
+      kind: "insert",
+      anchorRef: THREAD_A,
+      incomingRef: THREAD_C,
+      insertIndex: 2,
+      navigateTo: null,
+    });
+
+    // Reordering inside the same Split card moves the pane.
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_A,
+        targetRef: THREAD_B,
+        primaryRef: THREAD_A,
+        groups: twoPane,
+        reorderWithinSameGroup: true,
+      }),
+    ).toEqual({ kind: "move", threadRef: THREAD_A, toIndex: 1 });
+
+    // Dropping D onto B in a full 3-pane group replaces B.
+    const threePane: readonly SplitGroup[] = [
+      { threads: [THREAD_A, THREAD_B, THREAD_C], ratios: equalSplitRatios(3) },
+    ];
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_D,
+        targetRef: THREAD_B,
+        primaryRef: THREAD_A,
+        groups: threePane,
+      }),
+    ).toEqual({
+      kind: "replace",
+      targetRef: THREAD_B,
+      replacementRef: THREAD_D,
+      navigateTo: null,
+    });
   });
 
   it("resolves split-view keyboard shortcuts on macOS and non-macOS", () => {
@@ -214,81 +261,20 @@ describe("splitThreadStore.logic", () => {
       altKey: false,
       shiftKey: false,
     };
-    expect(resolveSplitShortcut({ ...base, metaKey: true }, true)).toBe("close");
-    expect(resolveSplitShortcut({ ...base, metaKey: true, shiftKey: true }, true)).toBe("swap");
-    expect(resolveSplitShortcut({ ...base, ctrlKey: true }, true)).toBeNull();
-    expect(resolveSplitShortcut({ ...base, ctrlKey: true }, false)).toBe("close");
-    expect(resolveSplitShortcut({ ...base, ctrlKey: true, shiftKey: true }, false)).toBe("swap");
+    expect(resolveSplitShortcut({ ...base, metaKey: true }, true)).toBe("close-active");
+    expect(resolveSplitShortcut({ ...base, metaKey: true, shiftKey: true }, true)).toBe("rotate");
+    expect(resolveSplitShortcut({ ...base, ctrlKey: true }, false)).toBe("close-active");
     expect(
       resolveSplitShortcut(
         { ...base, code: "ArrowLeft", key: "ArrowLeft", metaKey: true, altKey: true },
         true,
       ),
-    ).toBe("focus-left");
+    ).toBe("focus-prev");
     expect(
       resolveSplitShortcut(
         { ...base, code: "ArrowRight", key: "ArrowRight", ctrlKey: true, altKey: true },
         false,
       ),
-    ).toBe("focus-right");
-    expect(
-      resolveSplitShortcut({ ...base, code: "ArrowLeft", key: "ArrowLeft", altKey: true }, true),
-    ).toBeNull();
-  });
-
-  it("resolves dragging a thread directly onto another thread in the sidebar", () => {
-    expect(
-      resolveThreadOnThreadSplitDrop({
-        draggedRef: THREAD_A,
-        targetRef: THREAD_A,
-        primaryRef: THREAD_A,
-        pairs: [],
-      }),
-    ).toEqual({ kind: "noop" });
-
-    expect(
-      resolveThreadOnThreadSplitDrop({
-        draggedRef: THREAD_A,
-        targetRef: THREAD_B,
-        primaryRef: THREAD_C,
-        pairs: [],
-      }),
-    ).toEqual({ kind: "pair", left: THREAD_B, right: THREAD_A, navigateTo: THREAD_B });
-
-    expect(
-      resolveThreadOnThreadSplitDrop({
-        draggedRef: THREAD_A,
-        targetRef: THREAD_B,
-        primaryRef: THREAD_A,
-        pairs: [],
-      }),
-    ).toEqual({ kind: "pair", left: THREAD_A, right: THREAD_B, navigateTo: null });
-
-    expect(
-      resolveThreadOnThreadSplitDrop({
-        draggedRef: THREAD_A,
-        targetRef: THREAD_B,
-        primaryRef: THREAD_B,
-        pairs: [],
-      }),
-    ).toEqual({ kind: "pair", left: THREAD_B, right: THREAD_A, navigateTo: null });
-
-    const existingPairs: readonly SplitPair[] = [{ left: THREAD_A, right: THREAD_B }];
-    expect(
-      resolveThreadOnThreadSplitDrop({
-        draggedRef: THREAD_A,
-        targetRef: THREAD_B,
-        primaryRef: THREAD_B,
-        pairs: existingPairs,
-      }),
-    ).toEqual({ kind: "noop" });
-    expect(
-      resolveThreadOnThreadSplitDrop({
-        draggedRef: THREAD_A,
-        targetRef: THREAD_B,
-        primaryRef: THREAD_C,
-        pairs: existingPairs,
-      }),
-    ).toEqual({ kind: "pair", left: THREAD_A, right: THREAD_B, navigateTo: THREAD_B });
+    ).toBe("focus-next");
   });
 });

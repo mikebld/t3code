@@ -97,7 +97,18 @@ describe("buildThreadActionMenuItems", () => {
     });
     expect(closeItems.find((item) => item.id === "split")).toMatchObject({
       id: "split",
-      label: "Close split",
+      label: "Remove from split",
+      icon: "columns-2",
+    });
+
+    const newSplitItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canNewThreadInSplit: true,
+    });
+    expect(newSplitItems.find((item) => item.id === "new-thread-in-split")).toMatchObject({
+      id: "new-thread-in-split",
+      label: "New thread in split",
       icon: "columns-2",
     });
   });
