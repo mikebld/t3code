@@ -64,30 +64,61 @@ import { SidebarInset } from "./ui/sidebar";
 
 const ChatView = lazy(() => import("./ChatView"));
 
+function SplitIncomingSlot({
+  side,
+  active,
+  widthPercent,
+  title,
+}: {
+  readonly side: SplitSide;
+  readonly active: boolean;
+  readonly widthPercent: number;
+  readonly title: string;
+}) {
+  const gt = useGT();
+  const label = side === "left" ? gt`Split left` : gt`Split right`;
+
+  return (
+    <div
+      aria-hidden="true"
+      data-split-incoming-slot={side}
+      data-active={active ? "true" : undefined}
+      className={cn(
+        "pointer-events-none shrink-0 overflow-hidden bg-background transition-[width,opacity,padding] duration-200 ease-out",
+        side === "left" ? "order-1" : "order-3",
+        active ? "p-2.5 opacity-100" : "p-0 opacity-0",
+      )}
+      style={{ width: active ? `${widthPercent}%` : "0%" }}
+    >
+      <div className="flex size-full min-w-44 items-center justify-center rounded-xl border border-dashed border-primary/50 bg-primary/6">
+        <div className="flex max-w-64 items-center gap-2 rounded-full border border-border/70 bg-popover/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-md">
+          <Columns2Icon className="size-3.5 shrink-0 text-primary" />
+          <span className="shrink-0">{label}</span>
+          <span className="truncate text-muted-foreground">{title}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SplitDropOverlay({
   preview,
-  hasSplit,
   leftPercent,
   rightPercent,
 }: {
   readonly preview: SplitDragPreview;
-  readonly hasSplit: boolean;
   readonly leftPercent: number;
   readonly rightPercent: number;
 }) {
   const gt = useGT();
   const isLeft = preview.side === "left";
-  const widthPercent = hasSplit ? (isLeft ? leftPercent : rightPercent) : 50;
+  const widthPercent = isLeft ? leftPercent : rightPercent;
   const label =
     preview.action === "swap"
       ? gt`Swap panes`
-      : hasSplit
-        ? isLeft
-          ? gt`Replace left pane`
-          : gt`Replace right pane`
-        : isLeft
-          ? gt`Split left`
-          : gt`Split right`;
+      : isLeft
+        ? gt`Replace left pane`
+        : gt`Replace right pane`;
 
   return (
     <div
@@ -102,7 +133,7 @@ function SplitDropOverlay({
         )}
         style={{ width: `${widthPercent}%` }}
       >
-        <div className="flex size-full items-center justify-center rounded-xl border border-primary/50 bg-primary/8 backdrop-blur-xs">
+        <div className="flex size-full items-center justify-center rounded-xl border border-dashed border-primary/50 bg-primary/8 backdrop-blur-xs">
           <div className="flex max-w-64 items-center gap-2 rounded-full border border-border/70 bg-popover/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-md">
             <Columns2Icon className="size-3.5 shrink-0 text-primary" />
             <span className="shrink-0">{label}</span>
@@ -337,6 +368,10 @@ export function SplitThreadWorkspace({
   const hasSplit = activeSplit !== null;
   const leftPercent = Math.round(ratio * 1000) / 10;
   const rightPercent = Math.round((1 - ratio) * 1000) / 10;
+  const incomingOpenPreview =
+    !hasSplit && !background && dragPreview?.action === "open" ? dragPreview : null;
+  const showLeftIncoming = incomingOpenPreview?.side === "left";
+  const showRightIncoming = incomingOpenPreview?.side === "right";
 
   const handleSplitShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return;
@@ -406,8 +441,17 @@ export function SplitThreadWorkspace({
       )}
       inert={background}
     >
+      {!hasSplit && !background ? (
+        <SplitIncomingSlot
+          side="left"
+          active={showLeftIncoming}
+          widthPercent={leftPercent}
+          title={incomingOpenPreview?.title ?? ""}
+        />
+      ) : null}
+
       <div
-        data-split-primary={hasSplit ? "true" : undefined}
+        data-split-primary={hasSplit || incomingOpenPreview !== null ? "true" : undefined}
         data-split-pane={hasSplit ? (activeSplit.side === "left" ? "right" : "left") : undefined}
         className={cn(
           "relative flex min-h-0 min-w-0 flex-col overflow-hidden",
@@ -415,12 +459,23 @@ export function SplitThreadWorkspace({
             ? activeSplit.side === "left"
               ? "order-3 flex-1"
               : "order-1 shrink-0"
-            : "flex-1",
+            : "order-2 flex-1",
+          showLeftIncoming && "border-l border-border/60",
+          showRightIncoming && "border-r border-border/60",
         )}
         style={hasSplit && activeSplit.side === "right" ? { width: `${leftPercent}%` } : undefined}
       >
         <ThreadRouteView target={primaryTarget} background={background} bare />
       </div>
+
+      {!hasSplit && !background ? (
+        <SplitIncomingSlot
+          side="right"
+          active={showRightIncoming}
+          widthPercent={rightPercent}
+          title={incomingOpenPreview?.title ?? ""}
+        />
+      ) : null}
 
       {hasSplit ? (
         <div
@@ -447,10 +502,9 @@ export function SplitThreadWorkspace({
         />
       ) : null}
 
-      {dragPreview !== null && !background ? (
+      {hasSplit && dragPreview !== null && !background ? (
         <SplitDropOverlay
           preview={dragPreview}
-          hasSplit={hasSplit}
           leftPercent={leftPercent}
           rightPercent={rightPercent}
         />

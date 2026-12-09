@@ -1,4 +1,4 @@
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
@@ -69,13 +69,32 @@ export interface ThreadContextDragGhost {
   readonly splitPreview: ThreadDragSplitPreview | null;
 }
 
+export interface SidebarThreadSplitHover {
+  readonly targetKey: string;
+  readonly draggedTitle: string;
+}
+
 let ghost: ThreadContextDragGhost | null = null;
 const listeners = new Set<() => void>();
+
+let threadSplitHover: SidebarThreadSplitHover | null = null;
+const threadSplitHoverListeners = new Set<() => void>();
 
 function setGhost(next: ThreadContextDragGhost | null) {
   if (ghost === next) return;
   ghost = next;
   for (const listener of listeners) listener();
+}
+
+function setThreadSplitHover(next: SidebarThreadSplitHover | null) {
+  if (
+    threadSplitHover?.targetKey === next?.targetKey &&
+    threadSplitHover?.draggedTitle === next?.draggedTitle
+  ) {
+    return;
+  }
+  threadSplitHover = next;
+  for (const listener of threadSplitHoverListeners) listener();
 }
 
 export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
@@ -85,6 +104,17 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
       return () => listeners.delete(listener);
     },
     () => ghost,
+    () => null,
+  );
+}
+
+export function useSidebarThreadSplitHover(threadKey: string): string | null {
+  return useSyncExternalStore(
+    (listener) => {
+      threadSplitHoverListeners.add(listener);
+      return () => threadSplitHoverListeners.delete(listener);
+    },
+    () => (threadSplitHover?.targetKey === threadKey ? threadSplitHover.draggedTitle : null),
     () => null,
   );
 }
@@ -177,6 +207,11 @@ export function moveThreadContextDrag(
       ? findThreadSplitTarget(point, singleThreadRef)
       : null;
   setOverThreadTarget(threadTarget?.element ?? null);
+  setThreadSplitHover(
+    threadTarget !== null
+      ? { targetKey: scopedThreadKey(threadTarget.threadRef), draggedTitle: label.title }
+      : null,
+  );
 
   let splitPreview: ThreadDragSplitPreview | null = null;
   if (threadTarget !== null) {
@@ -205,6 +240,7 @@ export function endThreadContextDrag() {
   overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
   overTarget = null;
   setOverThreadTarget(null);
+  setThreadSplitHover(null);
   clearSplitDragPreview();
   setGhost(null);
 }
@@ -218,6 +254,7 @@ export function dropThreadContext(
   },
 ): boolean {
   setOverThreadTarget(null);
+  setThreadSplitHover(null);
   clearSplitDragPreview();
   if (threads.length === 0) return false;
   const target = findDropTarget(point);

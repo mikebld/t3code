@@ -9,10 +9,32 @@ import { cn } from "../../lib/utils";
 import { swapSplitPair, unpairSplitThread } from "../../splitThreadStore";
 import { splitPairKey, type SplitPair } from "../../splitThreadStore.logic";
 import { useThreadShell } from "../../state/entities";
+import { useSidebarThreadSplitHover } from "../chat/threadContextDrag";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+export function SidebarSplitIncomingSlot({
+  title,
+  tall = false,
+}: {
+  readonly title: string;
+  readonly tall?: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "flex w-1/2 shrink-0 items-center gap-1.5 overflow-hidden rounded-sm border border-dashed border-primary/55 bg-primary/10 px-2 text-xs font-medium text-primary transition-[width,opacity,padding] duration-150 ease-out starting:w-0 starting:px-0 starting:opacity-0",
+        tall ? "self-stretch py-1" : "h-6",
+      )}
+    >
+      <Columns2Icon className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">{title}</span>
+    </span>
+  );
+}
 
 function SplitPairHalfRow({
   threadRef,
@@ -32,6 +54,8 @@ function SplitPairHalfRow({
   const gt = useGT();
   const m = useMessages();
   const shell = useThreadShell(threadRef);
+  const threadKey = scopedThreadKey(threadRef);
+  const hoveredSplitTitle = useSidebarThreadSplitHover(threadKey);
   const project =
     !inFolder && shell?.projectId
       ? (projectByKey.get(`${threadRef.environmentId}:${shell.projectId}`) ?? null)
@@ -42,10 +66,10 @@ function SplitPairHalfRow({
   return (
     <button
       type="button"
-      data-thread-item={scopedThreadKey(threadRef)}
+      data-thread-item={threadKey}
       onClick={() => onOpen(threadRef)}
       className={cn(
-        "flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active data-[split-thread-over]:bg-primary/12 data-[split-thread-over]:ring-1 data-[split-thread-over]:ring-inset data-[split-thread-over]:ring-primary/70",
+        "flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active data-[split-thread-over]:bg-primary/6 data-[split-thread-over]:ring-1 data-[split-thread-over]:ring-inset data-[split-thread-over]:ring-primary/45",
         isFocused ? "font-medium text-sidebar-foreground" : "text-sidebar-muted-foreground",
       )}
     >
@@ -60,7 +84,9 @@ function SplitPairHalfRow({
         </span>
       )}
       <span className="min-w-0 flex-1 truncate">{title}</span>
-      {statusPill ? (
+      {hoveredSplitTitle !== null ? (
+        <SidebarSplitIncomingSlot title={hoveredSplitTitle} />
+      ) : statusPill ? (
         <SharedTooltipTrigger
           render={
             <span
