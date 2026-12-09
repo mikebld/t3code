@@ -1,6 +1,6 @@
 import { ArrowLeftIcon, ArrowRightIcon, SettingsIcon } from "lucide-react";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import type { ReactNode } from "react";
+import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
@@ -32,9 +32,7 @@ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderLimits } from "./SidebarProviderLimits";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
-import { nextWeatherPreviewOverride, SidebarWeatherBackdrop } from "./SidebarWeatherBackdrop";
-import { WEATHER_CONDITION_LABEL } from "./weatherBackdrop.logic";
-import { setWeatherBackdropOverride, useWeatherBackdrop } from "./weatherBackdropStore";
+import { SidebarWeatherBackdrop, SidebarWeatherPill } from "./SidebarWeatherBackdrop";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -71,6 +69,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
             </div>
           ) : null}
         </div>
+        <SidebarWeatherPill />
       </div>
       <SidebarProviderLimits onBackdrop />
     </div>
@@ -150,42 +149,17 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
-  const m = useMessages();
-  const weather = useWeatherBackdrop();
-  const conditionLabel = m(WEATHER_CONDITION_LABEL[weather.condition]);
-  const weatherSummary = [
-    weather.temperatureC !== null ? `${weather.temperatureC}°C` : null,
-    conditionLabel,
-    weather.override !== null ? gt`Preview` : weather.city,
-  ]
-    .filter((part): part is string => part !== null)
-    .join(" · ");
-
-  const handleClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
-    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-      event.preventDefault();
-      setWeatherBackdropOverride(nextWeatherPreviewOverride(weather.override));
-    }
-  };
-
   return (
-    <SharedTooltipTrigger
-      render={
-        <Link
-          aria-label={gt`T3 Code home`}
-          onClick={handleClick}
-          className={cn(
-            "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:flex",
-            onBackdrop ? "text-white" : "text-foreground",
-          )}
-          to="/"
-        />
-      }
-      label={`${weatherSummary} · ${gt`⌥-click to preview`}`}
-      side="bottom"
+    <Link
+      aria-label={gt`T3 Code home`}
+      className={cn(
+        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
+        onBackdrop ? "text-white" : "text-foreground",
+      )}
+      to="/"
     >
       <SidebarBrandMark onBackdrop={onBackdrop} />
-    </SharedTooltipTrigger>
+    </Link>
   );
 }
 
