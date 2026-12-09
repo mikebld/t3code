@@ -1,11 +1,10 @@
 import { ArrowLeftIcon, ArrowRightIcon, SettingsIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
@@ -17,11 +16,6 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
-import {
-  resolveSidebarStageBackdropVariant,
-  SidebarStageBackdrop,
-  useEnvironmentStageLabel,
-} from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
 import {
   SidebarFooter,
@@ -38,6 +32,9 @@ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderLimits } from "./SidebarProviderLimits";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
+import { nextWeatherPreviewOverride, SidebarWeatherBackdrop } from "./SidebarWeatherBackdrop";
+import { WEATHER_CONDITION_LABEL } from "./weatherBackdrop.logic";
+import { setWeatherBackdropOverride, useWeatherBackdrop } from "./weatherBackdropStore";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -47,11 +44,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 }: {
   isElectron: boolean;
 }) {
-  const stageLabel = useEnvironmentStageLabel();
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
-  const backdropVariant =
-    resolveSidebarStageBackdropVariant(stageLabel, environmentIdentificationMode) ?? "nightly";
 
   return (
     <div
@@ -60,7 +53,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         isElectron && "drag-region",
       )}
     >
-      <SidebarStageBackdrop variant={backdropVariant} />
+      <SidebarWeatherBackdrop />
       <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
         <SidebarTrigger
           variant="media-navigation"
@@ -157,17 +150,42 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+  const m = useMessages();
+  const weather = useWeatherBackdrop();
+  const conditionLabel = m(WEATHER_CONDITION_LABEL[weather.condition]);
+  const weatherSummary = [
+    weather.temperatureC !== null ? `${weather.temperatureC}°C` : null,
+    conditionLabel,
+    weather.override !== null ? gt`Preview` : weather.city,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+
+  const handleClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      event.preventDefault();
+      setWeatherBackdropOverride(nextWeatherPreviewOverride(weather.override));
+    }
+  };
+
   return (
-    <Link
-      aria-label={gt`T3 Code home`}
-      className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
-        onBackdrop ? "text-white" : "text-foreground",
-      )}
-      to="/"
+    <SharedTooltipTrigger
+      render={
+        <Link
+          aria-label={gt`T3 Code home`}
+          onClick={handleClick}
+          className={cn(
+            "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:flex",
+            onBackdrop ? "text-white" : "text-foreground",
+          )}
+          to="/"
+        />
+      }
+      label={`${weatherSummary} · ${gt`⌥-click to preview`}`}
+      side="bottom"
     >
       <SidebarBrandMark onBackdrop={onBackdrop} />
-    </Link>
+    </SharedTooltipTrigger>
   );
 }
 
