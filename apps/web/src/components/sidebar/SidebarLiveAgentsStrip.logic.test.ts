@@ -2,7 +2,11 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyLiveAgentPriority, selectLiveAgentThreads } from "./SidebarLiveAgentsStrip.logic";
+import {
+  classifyLiveAgentPriority,
+  resolveLiveStripAutoMinimized,
+  selectLiveAgentThreads,
+} from "./SidebarLiveAgentsStrip.logic";
 
 function mockThread(
   id: string,
@@ -61,5 +65,45 @@ describe("SidebarLiveAgentsStrip.logic", () => {
     ]);
 
     expect(result.map((entry) => entry.thread.id)).toEqual(["approval", "input", "working"]);
+  });
+
+  it("auto-minimizes on scroll with hysteresis and refuses to bounce on short lists", () => {
+    // Short list (overflow 80 <= 140) stays expanded to avoid layout bounce.
+    expect(
+      resolveLiveStripAutoMinimized({
+        currentlyMinimized: false,
+        scrollTop: 50,
+        scrollHeight: 680,
+        clientHeight: 600,
+      }),
+    ).toBe(false);
+
+    // Tall list scrolling past 40px minimizes cleanly.
+    expect(
+      resolveLiveStripAutoMinimized({
+        currentlyMinimized: false,
+        scrollTop: 48,
+        scrollHeight: 1200,
+        clientHeight: 600,
+      }),
+    ).toBe(true);
+
+    // Once minimized, stays minimized until scrolled back near top (<= 4px).
+    expect(
+      resolveLiveStripAutoMinimized({
+        currentlyMinimized: true,
+        scrollTop: 20,
+        scrollHeight: 1200,
+        clientHeight: 600,
+      }),
+    ).toBe(true);
+    expect(
+      resolveLiveStripAutoMinimized({
+        currentlyMinimized: true,
+        scrollTop: 0,
+        scrollHeight: 1200,
+        clientHeight: 600,
+      }),
+    ).toBe(false);
   });
 });

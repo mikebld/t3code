@@ -76,3 +76,25 @@ export function selectLiveAgentThreads(
   });
   return entries;
 }
+
+const AUTO_MINIMIZE_SCROLL_TOP_PX = 40;
+const AUTO_EXPAND_SCROLL_TOP_PX = 4;
+const AUTO_MINIMIZE_MIN_OVERFLOW_PX = 140;
+
+/**
+ * Hysteresis for auto-minimizing the sticky live strip on scroll.
+ * Requires enough scrollable overflow that shrinking the sticky header cannot clamp scrollTop
+ * back to 0 and cause a bounce loop.
+ */
+export function resolveLiveStripAutoMinimized(input: {
+  readonly currentlyMinimized: boolean;
+  readonly scrollTop: number;
+  readonly scrollHeight: number;
+  readonly clientHeight: number;
+}): boolean {
+  const { currentlyMinimized, scrollTop, scrollHeight, clientHeight } = input;
+  if (scrollTop <= AUTO_EXPAND_SCROLL_TOP_PX) return false;
+  if (currentlyMinimized) return true;
+  const overflow = scrollHeight - clientHeight;
+  return scrollTop > AUTO_MINIMIZE_SCROLL_TOP_PX && overflow > AUTO_MINIMIZE_MIN_OVERFLOW_PX;
+}

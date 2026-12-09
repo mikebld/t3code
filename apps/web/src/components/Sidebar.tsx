@@ -3991,6 +3991,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {!isSearchingThreads ? (
+              <SidebarLiveAgentsStrip
+                threads={threads}
+                routeThreadKey={routeThreadKey}
+                projectByKey={projectByKey}
+                scrollAnchorRef={sidebarContentRef}
+                onOpenThread={navigateToThread}
+                onAltClickThread={handleAltClickSplitStable}
+              />
+            ) : null}
           </SidebarGroup>
         }
       >
@@ -4291,14 +4301,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
-                      <SidebarLiveAgentsStrip
-                        key="live-agents"
-                        threads={threads}
-                        routeThreadKey={routeThreadKey}
-                        projectByKey={projectByKey}
-                        onOpenThread={navigateToThread}
-                        onAltClickThread={handleAltClickSplitStable}
-                      />,
                       <SidebarSplitPairsBlock
                         key="split-pairs"
                         groups={partitionedSplitGroups.topLevelGroups}
