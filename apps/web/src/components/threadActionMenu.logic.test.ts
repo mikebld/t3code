@@ -77,4 +77,28 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("offers Open in split or Close split as a read-only action when allowed", () => {
+    const openItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canSplit: true,
+      isSplitWithActive: false,
+    });
+    const openSplit = openItems.find((item) => item.id === "split");
+    expect(openSplit).toMatchObject({ id: "split", label: "Open in split", icon: "columns-2" });
+    expect(openSplit?.disabled).toBeUndefined();
+
+    const closeItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canSplit: true,
+      isSplitWithActive: true,
+    });
+    expect(closeItems.find((item) => item.id === "split")).toMatchObject({
+      id: "split",
+      label: "Close split",
+      icon: "columns-2",
+    });
+  });
 });

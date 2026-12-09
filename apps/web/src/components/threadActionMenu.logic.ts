@@ -7,6 +7,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 export type ThreadActionMenuId =
   | "find"
   | "popout"
+  | "split"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
@@ -108,6 +109,8 @@ export interface ThreadActionMenuState {
   /** Labs pop-out windows are on and this surface can open one. */
   readonly canPopout?: boolean;
   readonly isPoppedOut?: boolean;
+  readonly canSplit?: boolean;
+  readonly isSplitWithActive?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
@@ -150,6 +153,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
   return ![
     "find",
     "popout",
+    "split",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -249,6 +253,17 @@ export function buildThreadActionMenuItems(
                 label: resolve(msg("Pop out into window")),
                 icon: "square-arrow-out-up-right",
               },
+        ]
+      : []),
+    ...(state.canSplit
+      ? [
+          {
+            id: "split" as const,
+            label: state.isSplitWithActive
+              ? resolve(msg("Close split"))
+              : resolve(msg("Open in split")),
+            icon: "columns-2",
+          },
         ]
       : []),
     ...(state.branch

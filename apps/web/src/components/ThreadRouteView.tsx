@@ -80,9 +80,11 @@ export function useThreadLoadFailure(
 export function ThreadRouteView({
   target,
   background = false,
+  bare = false,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  bare?: boolean;
 }) {
   const navigate = useNavigate();
   // Matches still name the thread being left while a navigation away from it loads.
@@ -265,15 +267,25 @@ export function ThreadRouteView({
     );
   }
 
+  const inner = (
+    <>
+      <BackgroundThreadContext value={background}>
+        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+      </BackgroundThreadContext>
+      {background ? null : redirect}
+    </>
+  );
+
+  if (bare) {
+    return inner;
+  }
+
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
-      <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
-      </BackgroundThreadContext>
-      {background ? null : redirect}
+      {inner}
     </SidebarInset>
   );
 }

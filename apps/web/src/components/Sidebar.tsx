@@ -6,6 +6,18 @@ import { attachSidebarTree } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
+  getSplitThreadSnapshot,
+  pairSplitThreads,
+  unpairSplitThread,
+  useSplitThreadState,
+} from "../splitThreadStore";
+import {
+  partitionSidebarSplitPairs,
+  resolveActiveSplitForPrimary,
+  resolveSplitActionOnAltClick,
+} from "../splitThreadStore.logic";
+import { SidebarSplitPairsBlock } from "./sidebar/SidebarSplitPairsBlock";
+import {
   dropThreadContext,
   endThreadContextDrag,
   moveThreadContextDrag as moveThreadContextDragGhost,
@@ -1495,6 +1507,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
 
+  const { pairs: splitPairs } = useSplitThreadState();
+  const folderKeyByThreadKey = new Map<string, string>();
+  if (projectFolders !== null) {
+    for (const folder of projectFolders) {
+      for (const thread of folder.threads) {
+        folderKeyByThreadKey.set(
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+          folder.group.projectKey,
+        );
+      }
+      for (const thread of folder.hiddenThreads) {
+        folderKeyByThreadKey.set(
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+          folder.group.projectKey,
+        );
+      }
+    }
+  }
+  const partitionedSplitPairs = partitionSidebarSplitPairs(splitPairs, folderKeyByThreadKey);
+
   const setThreadGroups = useSetThreadGroups();
   const logicalProjectKeys = new Map(
     projectGroups.flatMap((project) =>
@@ -1719,9 +1751,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setScrollActiveSearchResult(true);
     setSearchHighlightKey(null);
   };
-  const selectThreadSearchResult = (thread: EnvironmentThreadShell) => {
+  const handleAltClickSplit = (threadRef: ScopedThreadRef) => {
+    const currentSplit = resolveActiveSplitForPrimary(
+      getSplitThreadSnapshot().pairs,
+      routeThreadRef,
+    );
+    const action = resolveSplitActionOnAltClick({
+      clickedRef: threadRef,
+      primaryRef: routeThreadRef,
+      currentSplit,
+    });
+    switch (action.kind) {
+      case "open":
+        if (routeThreadRef !== null) {
+          pairSplitThreads(routeThreadRef, action.threadRef, action.side);
+        }
+        if (isMobile) setOpenMobile(false);
+        break;
+      case "close":
+        if (routeThreadRef !== null) {
+          unpairSplitThread(routeThreadRef);
+        }
+        break;
+      case "navigate":
+        navigateToThread(action.threadRef);
+        break;
+      case "noop":
+        break;
+    }
+  };
+  const selectThreadSearchResult = (thread: EnvironmentThreadShell, event?: ReactMouseEvent) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     const ref = scopeThreadRef(thread.environmentId, thread.id);
+    if (event?.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      event.preventDefault();
+      handleAltClickSplit(ref);
+      return;
+    }
     // A row listed for a message match opens find on it, as the palette does.
     const match = threadSearchMatchByKey.get(
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
@@ -1812,6 +1878,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (event.shiftKey) {
       event.preventDefault();
       rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
+      return;
+    }
+    if (event.altKey) {
+      event.preventDefault();
+      handleAltClickSplit(threadRef);
       return;
     }
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
@@ -2079,7 +2150,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
-    moveThreadContextDragGhost(point, { title, count: threads.length });
+    moveThreadContextDragGhost(point, { title, count: threads.length }, threads);
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
@@ -3149,6 +3220,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const groups = joinableGroups([thread]);
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const activeSplit = resolveActiveSplitForPrimary(
+          getSplitThreadSnapshot().pairs,
+          routeThreadRef,
+        );
+        const isSplitWithActive =
+          activeSplit !== null && scopedThreadKey(activeSplit.threadRef) === threadKey;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -3189,6 +3266,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canRename: !fromSearch,
               canPopout: threadPopoutWindowsEnabled && threadPopoutsSupported,
               isPoppedOut: wasPoppedOut,
+              canSplit: routeThreadRef !== null && scopedThreadKey(routeThreadRef) !== threadKey,
+              isSplitWithActive,
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -3274,6 +3353,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);
             else void openThreadPopout(threadRef);
+            return;
+          case "split":
+            if (routeThreadRef === null) return;
+            if (isSplitWithActive) {
+              unpairSplitThread(routeThreadRef);
+            } else {
+              pairSplitThreads(routeThreadRef, threadRef, activeSplit?.side ?? "right");
+              if (isMobile) setOpenMobile(false);
+            }
             return;
           case "settle":
             attemptSettle(threadRef);
@@ -3902,7 +3990,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           setScrollActiveSearchResult(false);
                           setActiveSearchResultIndex(index);
                         }}
-                        onSelect={() => selectThreadSearchResult(thread)}
+                        onSelect={(event) => selectThreadSearchResult(thread, event)}
                         onContextMenu={handleSearchResultContextMenu}
                         onFileDropThreads={handleThreadFileDrop}
                       />
@@ -4135,6 +4223,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
+                      <SidebarSplitPairsBlock
+                        key="split-pairs"
+                        pairs={partitionedSplitPairs.topLevelPairs}
+                        routeThreadKey={routeThreadKey}
+                        projectByKey={projectByKey}
+                        onOpenThread={navigateToThread}
+                      />,
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}
@@ -4257,7 +4352,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );
+                          const folderPairs =
+                            partitionedSplitPairs.pairsByFolderKey.get(folder.group.projectKey) ??
+                            [];
+                          const visibleFolderPairs = folder.collapsed
+                            ? folderPairs.filter(
+                                (pair) =>
+                                  scopedThreadKey(pair.left) === routeThreadKey ||
+                                  scopedThreadKey(pair.right) === routeThreadKey,
+                              )
+                            : folderPairs;
+                          const groupedKeysInFolder =
+                            visibleFolderPairs.length > 0
+                              ? partitionedSplitPairs.groupedThreadKeysByFolderKey.get(
+                                  folder.group.projectKey,
+                                )
+                              : undefined;
+                          if (visibleFolderPairs.length > 0) {
+                            items.push(
+                              <SidebarSplitPairsBlock
+                                key={`project-folder-splits:${folder.group.projectKey}`}
+                                pairs={visibleFolderPairs}
+                                routeThreadKey={routeThreadKey}
+                                projectByKey={projectByKey}
+                                inFolder
+                                onOpenThread={navigateToThread}
+                              />,
+                            );
+                          }
                           for (const thread of folder.threads) {
+                            const key = scopedThreadKey(
+                              scopeThreadRef(thread.environmentId, thread.id),
+                            );
+                            if (groupedKeysInFolder?.has(key)) continue;
                             items.push(renderThreadRow(thread, "active", folderRow));
                           }
                           if (showMore || folder.canShowLess) {
