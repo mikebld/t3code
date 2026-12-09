@@ -1,3 +1,4 @@
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
@@ -15,6 +16,7 @@ import {
   resolveActiveSplitForPrimary,
   resolveSplitActionOnDrop,
   resolveSplitDropSide,
+  resolveThreadOnThreadSplitDrop,
   type SplitDropAction,
   type SplitSide,
 } from "../../splitThreadStore.logic";
@@ -52,13 +54,19 @@ export function useThreadContextDrop(
 
 const DROP_TARGET_ATTRIBUTE = "data-thread-context-drop";
 const DROP_OVER_ATTRIBUTE = "data-thread-context-over";
+const THREAD_ITEM_ATTRIBUTE = "data-thread-item";
+const SPLIT_THREAD_OVER_ATTRIBUTE = "data-split-thread-over";
+
+export type ThreadDragSplitPreview =
+  | Pick<SplitDragPreview, "side" | "action">
+  | { readonly action: "pair-thread" };
 
 export interface ThreadContextDragGhost {
   readonly x: number;
   readonly y: number;
   readonly title: string;
   readonly count: number;
-  readonly splitPreview: Pick<SplitDragPreview, "side" | "action"> | null;
+  readonly splitPreview: ThreadDragSplitPreview | null;
 }
 
 let ghost: ThreadContextDragGhost | null = null;
@@ -82,6 +90,14 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
 }
 
 let overTarget: HTMLElement | null = null;
+let overThreadTarget: HTMLElement | null = null;
+
+function setOverThreadTarget(next: HTMLElement | null) {
+  if (next === overThreadTarget) return;
+  overThreadTarget?.removeAttribute(SPLIT_THREAD_OVER_ATTRIBUTE);
+  next?.setAttribute(SPLIT_THREAD_OVER_ATTRIBUTE, "true");
+  overThreadTarget = next;
+}
 
 function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
   return (
@@ -89,6 +105,30 @@ function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
       .elementFromPoint(point.x, point.y)
       ?.closest<HTMLElement>(`[${DROP_TARGET_ATTRIBUTE}]`) ?? null
   );
+}
+
+function findThreadSplitTarget(
+  point: { x: number; y: number },
+  draggedRef: ScopedThreadRef | null,
+): { readonly element: HTMLElement; readonly threadRef: ScopedThreadRef } | null {
+  if (draggedRef === null) return null;
+  const element =
+    document
+      .elementFromPoint(point.x, point.y)
+      ?.closest<HTMLElement>(`[${THREAD_ITEM_ATTRIBUTE}]`) ?? null;
+  if (element === null) return null;
+  const rawKey = element.getAttribute(THREAD_ITEM_ATTRIBUTE);
+  if (!rawKey) return null;
+  const targetRef = parseScopedThreadKey(rawKey);
+  if (targetRef === null) return null;
+  const action = resolveThreadOnThreadSplitDrop({
+    draggedRef,
+    targetRef,
+    primaryRef: getSplitWorkspaceHandler()?.getPrimaryRef() ?? null,
+    pairs: getSplitThreadSnapshot().pairs,
+  });
+  if (action.kind === "noop") return null;
+  return { element, threadRef: targetRef };
 }
 
 function resolveWorkspaceSplitDrop(
@@ -122,6 +162,7 @@ export function moveThreadContextDrag(
   point: { x: number; y: number },
   label: { title: string; count: number },
   threads?: ReadonlyArray<ScopedThreadRef>,
+  options?: { readonly allowThreadTarget?: boolean },
 ) {
   const target = findDropTarget(point);
   if (target !== overTarget) {
@@ -130,9 +171,19 @@ export function moveThreadContextDrag(
     overTarget = target;
   }
 
-  let splitPreview: Pick<SplitDragPreview, "side" | "action"> | null = null;
-  if (target === null && threads?.length === 1) {
-    const resolved = resolveWorkspaceSplitDrop(point, threads[0] ?? null);
+  const singleThreadRef = threads?.length === 1 ? (threads[0] ?? null) : null;
+  const threadTarget =
+    target === null && options?.allowThreadTarget
+      ? findThreadSplitTarget(point, singleThreadRef)
+      : null;
+  setOverThreadTarget(threadTarget?.element ?? null);
+
+  let splitPreview: ThreadDragSplitPreview | null = null;
+  if (threadTarget !== null) {
+    clearSplitDragPreview();
+    splitPreview = { action: "pair-thread" };
+  } else if (target === null && singleThreadRef !== null) {
+    const resolved = resolveWorkspaceSplitDrop(point, singleThreadRef);
     if (resolved !== null && resolved.action.kind !== "noop") {
       splitPreview = { side: resolved.side, action: resolved.action.kind };
       setSplitDragPreview({
@@ -153,6 +204,7 @@ export function moveThreadContextDrag(
 export function endThreadContextDrag() {
   overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
   overTarget = null;
+  setOverThreadTarget(null);
   clearSplitDragPreview();
   setGhost(null);
 }
@@ -160,7 +212,12 @@ export function endThreadContextDrag() {
 export function dropThreadContext(
   point: { x: number; y: number },
   threads: ReadonlyArray<ThreadContextDropRef>,
+  options?: {
+    readonly allowThreadTarget?: boolean;
+    readonly onNavigate?: (threadRef: ScopedThreadRef) => void;
+  },
 ): boolean {
+  setOverThreadTarget(null);
   clearSplitDragPreview();
   if (threads.length === 0) return false;
   const target = findDropTarget(point);
@@ -170,10 +227,30 @@ export function dropThreadContext(
   }
   if (threads.length !== 1) return false;
   const singleRef = threads[0]!;
-  const resolved = resolveWorkspaceSplitDrop(point, {
+  const draggedRef: ScopedThreadRef = {
     environmentId: singleRef.environmentId,
     threadId: singleRef.threadId,
-  });
+  };
+  if (options?.allowThreadTarget) {
+    const threadTarget = findThreadSplitTarget(point, draggedRef);
+    if (threadTarget !== null) {
+      const action = resolveThreadOnThreadSplitDrop({
+        draggedRef,
+        targetRef: threadTarget.threadRef,
+        primaryRef: getSplitWorkspaceHandler()?.getPrimaryRef() ?? null,
+        pairs: getSplitThreadSnapshot().pairs,
+      });
+      if (action.kind === "pair") {
+        pairSplitThreads(action.left, action.right, "right");
+        if (action.navigateTo !== null) {
+          const navigate = options.onNavigate ?? getSplitWorkspaceHandler()?.replacePrimary;
+          navigate?.(action.navigateTo);
+        }
+        return true;
+      }
+    }
+  }
+  const resolved = resolveWorkspaceSplitDrop(point, draggedRef);
   if (resolved === null || resolved.action.kind === "noop") return false;
   switch (resolved.action.kind) {
     case "open":

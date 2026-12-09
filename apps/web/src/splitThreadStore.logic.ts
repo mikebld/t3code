@@ -25,6 +25,15 @@ export type SplitAltClickAction =
   | { readonly kind: "open"; readonly threadRef: ScopedThreadRef; readonly side: SplitSide }
   | { readonly kind: "close" };
 
+export type SplitThreadTargetAction =
+  | { readonly kind: "noop" }
+  | {
+      readonly kind: "pair";
+      readonly left: ScopedThreadRef;
+      readonly right: ScopedThreadRef;
+      readonly navigateTo: ScopedThreadRef | null;
+    };
+
 export type SplitShortcutAction = "close" | "swap" | "focus-left" | "focus-right";
 
 export function resolveSplitShortcut(
@@ -259,4 +268,35 @@ export function resolveSplitActionOnAltClick(input: {
     threadRef: clickedRef,
     side: currentSplit?.side ?? "right",
   };
+}
+
+export function resolveThreadOnThreadSplitDrop(input: {
+  readonly draggedRef: ScopedThreadRef;
+  readonly targetRef: ScopedThreadRef;
+  readonly primaryRef: ScopedThreadRef | null;
+  readonly pairs: readonly SplitPair[];
+}): SplitThreadTargetAction {
+  const { draggedRef, targetRef, primaryRef, pairs } = input;
+  if (sameThread(draggedRef, targetRef)) return { kind: "noop" };
+
+  const existingPair = findSplitPairForThread(pairs, targetRef);
+  if (existingPair !== null && pairContainsThread(existingPair, draggedRef)) {
+    const alreadyViewing =
+      sameThread(primaryRef, existingPair.left) || sameThread(primaryRef, existingPair.right);
+    if (alreadyViewing) return { kind: "noop" };
+    return {
+      kind: "pair",
+      left: existingPair.left,
+      right: existingPair.right,
+      navigateTo: targetRef,
+    };
+  }
+
+  if (sameThread(draggedRef, primaryRef)) {
+    return { kind: "pair", left: draggedRef, right: targetRef, navigateTo: null };
+  }
+  if (sameThread(targetRef, primaryRef)) {
+    return { kind: "pair", left: targetRef, right: draggedRef, navigateTo: null };
+  }
+  return { kind: "pair", left: targetRef, right: draggedRef, navigateTo: targetRef };
 }

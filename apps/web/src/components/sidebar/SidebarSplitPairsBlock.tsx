@@ -42,9 +42,10 @@ function SplitPairHalfRow({
   return (
     <button
       type="button"
+      data-thread-item={scopedThreadKey(threadRef)}
       onClick={() => onOpen(threadRef)}
       className={cn(
-        "flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active",
+        "flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active data-[split-thread-over]:bg-primary/12 data-[split-thread-over]:ring-1 data-[split-thread-over]:ring-inset data-[split-thread-over]:ring-primary/70",
         isFocused ? "font-medium text-sidebar-foreground" : "text-sidebar-muted-foreground",
       )}
     >

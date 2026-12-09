@@ -2125,9 +2125,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scroll.outside = true;
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
-  const moveThreadContextDrag = (point: { x: number; y: number }) => {
-    // Search results cannot reorder, so their context preview starts inside the list.
-    const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
+  const moveThreadContextDrag = (
+    point: { x: number; y: number },
+    modifiers?: { altKey: boolean },
+  ) => {
+    const outsideList = pointerOutsideThreadList(point);
+    const dragKey = contextDragKeyRef.current ?? "";
+    const listCannotReorder =
+      searchResultsListRef.current !== null ||
+      projectFoldersActiveRef.current ||
+      sectionByThreadKeyRef.current.get(dragKey) === "working";
+    const allowThreadTarget = !outsideList && (listCannotReorder || modifiers?.altKey === true);
+    const contextDrag = outsideList || allowThreadTarget;
     setDragState((current) =>
       current === null || current.contextDrag === contextDrag
         ? current
@@ -2142,21 +2151,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       endThreadContextDrag();
       return false;
     }
-    restoreDragScroll();
+    if (outsideList) restoreDragScroll();
     const threads = contextDragThreads();
-    const dragKey = contextDragKeyRef.current ?? "";
     const threadRef = parseScopedThreadKey(dragKey);
     const title =
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
-    moveThreadContextDragGhost(point, { title, count: threads.length }, threads);
+    moveThreadContextDragGhost(point, { title, count: threads.length }, threads, {
+      allowThreadTarget,
+    });
     return true;
   };
-  const dropThreadContextDrag = (point: { x: number; y: number }) => {
-    if (!pointerOutsideThreadList(point)) return false;
-    restoreDragScroll();
-    dropThreadContext(point, contextDragThreads());
+  const dropThreadContextDrag = (
+    point: { x: number; y: number },
+    modifiers?: { altKey: boolean },
+  ) => {
+    const outsideList = pointerOutsideThreadList(point);
+    const dragKey = contextDragKeyRef.current ?? "";
+    const listCannotReorder =
+      searchResultsListRef.current !== null ||
+      projectFoldersActiveRef.current ||
+      sectionByThreadKeyRef.current.get(dragKey) === "working";
+    const allowThreadTarget = !outsideList && (listCannotReorder || modifiers?.altKey === true);
+    if (!outsideList && !allowThreadTarget) return false;
+    if (outsideList) restoreDragScroll();
+    dropThreadContext(point, contextDragThreads(), {
+      allowThreadTarget,
+      onNavigate: (threadRef) => navigateToThreadRef.current(threadRef),
+    });
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.
@@ -2170,6 +2193,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
+  const projectFoldersActiveRef = useRef(projectFolders !== null);
+  const navigateToThreadRef = useRef(navigateToThread);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
@@ -2178,6 +2203,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
+    projectFoldersActiveRef.current = projectFolders !== null;
+    navigateToThreadRef.current = navigateToThread;
   });
   const startActionSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {

@@ -12,11 +12,13 @@ export function ThreadContextDragGhost() {
   const splitBadge =
     ghost.splitPreview === null
       ? null
-      : ghost.splitPreview.action === "swap"
-        ? gt`Swap`
-        : ghost.splitPreview.side === "left"
-          ? gt`Split left`
-          : gt`Split right`;
+      : ghost.splitPreview.action === "pair-thread"
+        ? gt`Split`
+        : ghost.splitPreview.action === "swap"
+          ? gt`Swap`
+          : ghost.splitPreview.side === "left"
+            ? gt`Split left`
+            : gt`Split right`;
 
   return createPortal(
     <div

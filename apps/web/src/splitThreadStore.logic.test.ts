@@ -12,6 +12,7 @@ import {
   resolveSplitActionOnDrop,
   resolveSplitDropSide,
   resolveSplitShortcut,
+  resolveThreadOnThreadSplitDrop,
   swapSplitPairForThread,
   upsertSplitPair,
   type SplitPair,
@@ -233,5 +234,61 @@ describe("splitThreadStore.logic", () => {
     expect(
       resolveSplitShortcut({ ...base, code: "ArrowLeft", key: "ArrowLeft", altKey: true }, true),
     ).toBeNull();
+  });
+
+  it("resolves dragging a thread directly onto another thread in the sidebar", () => {
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_A,
+        targetRef: THREAD_A,
+        primaryRef: THREAD_A,
+        pairs: [],
+      }),
+    ).toEqual({ kind: "noop" });
+
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_A,
+        targetRef: THREAD_B,
+        primaryRef: THREAD_C,
+        pairs: [],
+      }),
+    ).toEqual({ kind: "pair", left: THREAD_B, right: THREAD_A, navigateTo: THREAD_B });
+
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_A,
+        targetRef: THREAD_B,
+        primaryRef: THREAD_A,
+        pairs: [],
+      }),
+    ).toEqual({ kind: "pair", left: THREAD_A, right: THREAD_B, navigateTo: null });
+
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_A,
+        targetRef: THREAD_B,
+        primaryRef: THREAD_B,
+        pairs: [],
+      }),
+    ).toEqual({ kind: "pair", left: THREAD_B, right: THREAD_A, navigateTo: null });
+
+    const existingPairs: readonly SplitPair[] = [{ left: THREAD_A, right: THREAD_B }];
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_A,
+        targetRef: THREAD_B,
+        primaryRef: THREAD_B,
+        pairs: existingPairs,
+      }),
+    ).toEqual({ kind: "noop" });
+    expect(
+      resolveThreadOnThreadSplitDrop({
+        draggedRef: THREAD_A,
+        targetRef: THREAD_B,
+        primaryRef: THREAD_C,
+        pairs: existingPairs,
+      }),
+    ).toEqual({ kind: "pair", left: THREAD_A, right: THREAD_B, navigateTo: THREAD_B });
   });
 });
