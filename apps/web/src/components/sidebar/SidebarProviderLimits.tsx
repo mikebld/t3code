@@ -22,7 +22,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { nextPoolReset } from "../chat/ThreadDetailsUsage.logic";
 import { providerClients } from "../settings/providerDriverMeta";
-import { SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
+import { useSidebarMobile } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { barColor } from "../usage/UsageLimits";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
@@ -49,12 +49,14 @@ function ProgressRingArc({
   remaining,
   color,
   secondary = false,
+  onBackdrop = false,
 }: {
   readonly radius: number;
   readonly strokeWidth: number;
   readonly remaining: number;
   readonly color: string;
   readonly secondary?: boolean;
+  readonly onBackdrop?: boolean;
 }) {
   const clamped = Math.max(0, Math.min(100, remaining));
   const circumference = 2 * Math.PI * radius;
@@ -72,7 +74,9 @@ function ProgressRingArc({
         className={cn(
           clamped === 0
             ? "text-error/35"
-            : "text-muted-foreground/20 dark:text-muted-foreground/20",
+            : onBackdrop
+              ? "text-white/25"
+              : "text-muted-foreground/20 dark:text-muted-foreground/20",
         )}
         stroke="currentColor"
       />
@@ -206,10 +210,12 @@ function ringRoleForWindow(
 function ProviderLimitRing({
   row,
   now,
+  onBackdrop,
   onOpenUsage,
 }: {
   readonly row: SidebarProviderLimitRow;
   readonly now: number;
+  readonly onBackdrop: boolean;
   readonly onOpenUsage: () => void;
 }) {
   const gt = useGT();
@@ -231,20 +237,26 @@ function ProviderLimitRing({
             type="button"
             aria-label={gt`${{ provider: fullLabel }}: ${{ summary: meterSummary }}`}
             onClick={onOpenUsage}
-            className="group relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active"
+            className={cn(
+              "group relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+              onBackdrop
+                ? "hover:bg-white/10 active:bg-white/15"
+                : "hover:bg-sidebar-row-hover active:bg-sidebar-row-active",
+            )}
           />
         }
       >
         <svg
           aria-hidden="true"
           viewBox={`0 0 ${RING_VIEWBOX} ${RING_VIEWBOX}`}
-          className="size-6 -rotate-90"
+          className="size-5.5 -rotate-90"
         >
           <ProgressRingArc
             radius={dual ? 10.25 : 9.5}
             strokeWidth={1.5}
             remaining={outer.window.remainingPercent}
             color={color}
+            onBackdrop={onBackdrop}
           />
           {inner ? (
             <ProgressRingArc
@@ -253,6 +265,7 @@ function ProviderLimitRing({
               remaining={inner.window.remainingPercent}
               color={color}
               secondary
+              onBackdrop={onBackdrop}
             />
           ) : null}
         </svg>
@@ -263,13 +276,16 @@ function ProviderLimitRing({
             indicatorBackground="var(--sidebar)"
             className={dual ? "size-2.5" : "size-3"}
             iconClassName={cn(
-              "text-sidebar-foreground/80 transition-colors group-hover:text-sidebar-foreground",
+              "transition-colors",
+              onBackdrop
+                ? "text-white/85 group-hover:text-white"
+                : "text-sidebar-foreground/80 group-hover:text-sidebar-foreground",
               dual ? "size-2.5" : "size-3",
             )}
           />
         </span>
       </TooltipTrigger>
-      <TooltipPopup side="top" align="start" sideOffset={8}>
+      <TooltipPopup side="bottom" align="end" sideOffset={8}>
         <div className="flex w-56 flex-col gap-2 py-0.5 text-xs">
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-medium text-foreground">{fullLabel}</span>
@@ -299,7 +315,11 @@ function ProviderLimitRing({
   );
 }
 
-export const SidebarProviderLimits = memo(function SidebarProviderLimits() {
+export const SidebarProviderLimits = memo(function SidebarProviderLimits({
+  onBackdrop = false,
+}: {
+  readonly onBackdrop?: boolean;
+}) {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
@@ -373,18 +393,20 @@ export const SidebarProviderLimits = memo(function SidebarProviderLimits() {
   };
 
   return (
-    <SidebarMenuItem data-sidebar-provider-limits className="shrink-0">
-      <div aria-label={gt`Provider limits`} className="flex items-center gap-1">
-        <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-sidebar-border/70" />
-        {rows.map((row) => (
-          <ProviderLimitRing
-            key={row.pool.driver}
-            row={row}
-            now={now}
-            onOpenUsage={handleOpenUsage}
-          />
-        ))}
-      </div>
-    </SidebarMenuItem>
+    <div
+      data-sidebar-provider-limits
+      aria-label={gt`Provider limits`}
+      className="relative z-10 ml-auto flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
+    >
+      {rows.map((row) => (
+        <ProviderLimitRing
+          key={row.pool.driver}
+          row={row}
+          now={now}
+          onBackdrop={onBackdrop}
+          onOpenUsage={handleOpenUsage}
+        />
+      ))}
+    </div>
   );
 });
