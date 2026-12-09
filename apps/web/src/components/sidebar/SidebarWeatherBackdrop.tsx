@@ -67,7 +67,7 @@ export const SidebarWeatherBackdrop = memo(function SidebarWeatherBackdrop() {
     <div
       aria-hidden="true"
       data-sidebar-weather-backdrop={condition}
-      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-24 select-none overflow-hidden"
+      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-28 select-none overflow-hidden"
     >
       <img
         src={src}
@@ -80,7 +80,7 @@ export const SidebarWeatherBackdrop = memo(function SidebarWeatherBackdrop() {
   );
 });
 
-export const SidebarWeatherPill = memo(function SidebarWeatherPill() {
+export const SidebarWeatherStatusRow = memo(function SidebarWeatherStatusRow() {
   const gt = useGT();
   const m = useMessages();
   const weather = useWeatherBackdrop();
@@ -89,7 +89,8 @@ export const SidebarWeatherPill = memo(function SidebarWeatherPill() {
   const tooltipSummary = [
     weather.temperatureC !== null ? `${weather.temperatureC}°C` : null,
     conditionLabel,
-    weather.override !== null ? gt`Preview` : weather.city,
+    weather.city,
+    weather.override !== null ? gt`Preview` : null,
   ]
     .filter((part): part is string => part !== null)
     .join(" · ");
@@ -103,7 +104,7 @@ export const SidebarWeatherPill = memo(function SidebarWeatherPill() {
   };
 
   return (
-    <div className="flex h-7 min-w-0 items-center [-webkit-app-region:no-drag]">
+    <div className="relative z-10 -mt-1 flex min-w-0 items-center px-3 pb-1.5">
       <SharedTooltipTrigger
         render={
           <button
@@ -115,21 +116,37 @@ export const SidebarWeatherPill = memo(function SidebarWeatherPill() {
               event.preventDefault();
               setWeatherBackdropOverride(null);
             }}
-            className="inline-flex h-5.5 max-w-full cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-black/25 px-2 text-2xs font-medium text-white/85 backdrop-blur-xs transition-colors outline-hidden ring-ring hover:bg-black/35 hover:text-white focus-visible:ring-2 focus-visible:ring-inset"
+            className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-2xs text-white/80 transition-colors outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-inset"
           />
         }
         label={
           weather.override !== null
             ? `${tooltipSummary} · ${gt`Click for next, right-click for live`}`
-            : `${tooltipSummary} · ${gt`Click to preview`}`
+            : `${tooltipSummary} · ${gt`Click to preview conditions`}`
         }
         side="bottom"
+        align="start"
       >
-        <Icon className="size-3 shrink-0" />
-        {weather.temperatureC !== null && weather.override === null ? (
-          <span className="shrink-0 tabular-nums">{`${weather.temperatureC}°`}</span>
+        <Icon className="size-3 shrink-0 text-white/85" />
+        {weather.temperatureC !== null ? (
+          <span className="shrink-0 font-medium text-white/95 tabular-nums">
+            {`${weather.temperatureC}°`}
+          </span>
         ) : null}
-        <span className="truncate">{conditionLabel}</span>
+        <span className="shrink-0 text-white/80">{conditionLabel}</span>
+        {weather.city ? (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-white/40">
+              {"·"}
+            </span>
+            <span className="min-w-0 truncate text-white/65">{weather.city}</span>
+          </>
+        ) : null}
+        {weather.override !== null ? (
+          <span className="shrink-0 rounded-sm bg-white/15 px-1 text-3xs text-white/85">
+            {gt`Preview`}
+          </span>
+        ) : null}
       </SharedTooltipTrigger>
     </div>
   );

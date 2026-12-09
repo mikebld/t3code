@@ -9,8 +9,8 @@ import {
   type WeatherCondition,
 } from "./weatherBackdrop.logic";
 
-const WEATHER_CACHE_KEY = "t3code:weather-backdrop-cache:v1";
-const WEATHER_GEO_CACHE_KEY = "t3code:weather-geo-cache:v1";
+const WEATHER_CACHE_KEY = "t3code:weather-backdrop-cache:v2";
+const WEATHER_GEO_CACHE_KEY = "t3code:weather-geo-cache:v2";
 const WEATHER_OVERRIDE_KEY = "t3code:weather-backdrop-override:v1";
 
 const WEATHER_TTL_MS = 15 * 60_000;
@@ -105,21 +105,39 @@ export function setWeatherBackdropOverride(override: WeatherCondition | null) {
   });
 }
 
-async function resolveGeoLocation(): Promise<{
+async function fetchGeoFromIpWhoIs(): Promise<{
   readonly latitude: number;
   readonly longitude: number;
   readonly city: string | null;
 } | null> {
-  const now = Date.now();
   try {
-    const cached = getLocalStorageItem(WEATHER_GEO_CACHE_KEY, CachedGeoSchema);
-    if (cached !== null && now - cached.fetchedAt < GEO_TTL_MS) {
-      return { latitude: cached.latitude, longitude: cached.longitude, city: cached.city };
-    }
+    const response = await fetch("https://ipwho.is/", {
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      success?: boolean;
+      latitude?: number;
+      longitude?: number;
+      city?: string;
+    };
+    if (payload.success === false) return null;
+    const latitude = Number(payload.latitude);
+    const longitude = Number(payload.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+    const city =
+      typeof payload.city === "string" && payload.city.trim() ? payload.city.trim() : null;
+    return { latitude, longitude, city };
   } catch {
-    // Ignore cache read failures.
+    return null;
   }
+}
 
+async function fetchGeoFromGeoJs(): Promise<{
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly city: string | null;
+} | null> {
   try {
     const response = await fetch("https://get.geojs.io/v1/ip/geo.json", {
       signal: AbortSignal.timeout(8_000),
@@ -135,19 +153,44 @@ async function resolveGeoLocation(): Promise<{
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
     const city =
       typeof payload.city === "string" && payload.city.trim() ? payload.city.trim() : null;
-    try {
-      setLocalStorageItem(
-        WEATHER_GEO_CACHE_KEY,
-        { latitude, longitude, city, fetchedAt: now },
-        CachedGeoSchema,
-      );
-    } catch {
-      // Ignore cache write failures.
-    }
     return { latitude, longitude, city };
   } catch {
     return null;
   }
+}
+
+async function resolveGeoLocation(): Promise<{
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly city: string | null;
+} | null> {
+  const now = Date.now();
+  try {
+    const cached = getLocalStorageItem(WEATHER_GEO_CACHE_KEY, CachedGeoSchema);
+    if (cached !== null && now - cached.fetchedAt < GEO_TTL_MS) {
+      return { latitude: cached.latitude, longitude: cached.longitude, city: cached.city };
+    }
+  } catch {
+    // Ignore cache read failures.
+  }
+
+  const resolved = (await fetchGeoFromIpWhoIs()) ?? (await fetchGeoFromGeoJs());
+  if (resolved === null) return null;
+  try {
+    setLocalStorageItem(
+      WEATHER_GEO_CACHE_KEY,
+      {
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
+        city: resolved.city,
+        fetchedAt: now,
+      },
+      CachedGeoSchema,
+    );
+  } catch {
+    // Ignore cache write failures.
+  }
+  return resolved;
 }
 
 export async function refreshWeatherBackdrop(force = false): Promise<void> {
