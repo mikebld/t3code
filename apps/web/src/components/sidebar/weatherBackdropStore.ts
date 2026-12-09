@@ -6,6 +6,7 @@ import {
   fallbackWeatherConditionForHour,
   isWeatherCondition,
   mapWmoCodeToWeatherCondition,
+  mapWwoCodeToWeatherCondition,
   type WeatherCondition,
 } from "./weatherBackdrop.logic";
 
@@ -193,39 +194,103 @@ async function resolveGeoLocation(): Promise<{
   return resolved;
 }
 
+async function fetchWeatherFromOpenMeteo(): Promise<{
+  readonly liveCondition: WeatherCondition;
+  readonly temperatureC: number | null;
+  readonly city: string | null;
+} | null> {
+  try {
+    const geo = await resolveGeoLocation();
+    if (geo === null) return null;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(geo.latitude))}&longitude=${encodeURIComponent(String(geo.longitude))}&current=weather_code,is_day,temperature_2m&timezone=auto`;
+    const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      current?: {
+        weather_code?: number;
+        is_day?: number;
+        temperature_2m?: number;
+      };
+    };
+    const current = payload.current;
+    if (!current || typeof current.weather_code !== "number") return null;
+    const isDay = current.is_day === 1;
+    const liveCondition = mapWmoCodeToWeatherCondition(current.weather_code, isDay);
+    const temperatureC =
+      typeof current.temperature_2m === "number" && Number.isFinite(current.temperature_2m)
+        ? Math.round(current.temperature_2m)
+        : null;
+    return { liveCondition, temperatureC, city: geo.city };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWeatherFromWttr(): Promise<{
+  readonly liveCondition: WeatherCondition;
+  readonly temperatureC: number | null;
+  readonly city: string | null;
+} | null> {
+  try {
+    const response = await fetch("https://wttr.in/?format=j1", {
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      current_condition?: ReadonlyArray<{
+        temp_C?: string;
+        weatherCode?: string;
+      }>;
+      nearest_area?: ReadonlyArray<{
+        areaName?: ReadonlyArray<{ value?: string }>;
+      }>;
+    };
+    const current = payload.current_condition?.[0];
+    if (!current) return null;
+    const code = Number(current.weatherCode);
+    const parsedTemp = Number(current.temp_C);
+    const temperatureC = Number.isFinite(parsedTemp) ? Math.round(parsedTemp) : null;
+    const hour = new Date().getHours();
+    const isDay = hour >= 7 && hour < 19;
+    const liveCondition = Number.isFinite(code)
+      ? mapWwoCodeToWeatherCondition(code, isDay)
+      : fallbackWeatherConditionForHour(hour);
+    const rawCity = payload.nearest_area?.[0]?.areaName?.[0]?.value;
+    const city = typeof rawCity === "string" && rawCity.trim() ? rawCity.trim() : null;
+    return { liveCondition, temperatureC, city };
+  } catch {
+    return null;
+  }
+}
+
 export async function refreshWeatherBackdrop(force = false): Promise<void> {
   if (inflight !== null) return inflight;
   const now = Date.now();
-  if (!force && state.fetchedAt !== null && now - state.fetchedAt < WEATHER_TTL_MS) {
+  if (
+    !force &&
+    state.fetchedAt !== null &&
+    state.temperatureC !== null &&
+    now - state.fetchedAt < WEATHER_TTL_MS
+  ) {
     return;
   }
   inflight = (async () => {
     try {
-      const geo = await resolveGeoLocation();
-      if (geo === null) return;
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(geo.latitude))}&longitude=${encodeURIComponent(String(geo.longitude))}&current=weather_code,is_day,temperature_2m&timezone=auto`;
-      const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-      if (!response.ok) return;
-      const payload = (await response.json()) as {
-        current?: {
-          weather_code?: number;
-          is_day?: number;
-          temperature_2m?: number;
-        };
-      };
-      const current = payload.current;
-      if (!current || typeof current.weather_code !== "number") return;
-      const isDay = current.is_day === 1;
-      const liveCondition = mapWmoCodeToWeatherCondition(current.weather_code, isDay);
-      const temperatureC =
-        typeof current.temperature_2m === "number" && Number.isFinite(current.temperature_2m)
-          ? Math.round(current.temperature_2m)
-          : null;
+      const result = (await fetchWeatherFromOpenMeteo()) ?? (await fetchWeatherFromWttr());
+      if (result === null) {
+        console.warn("[weather-backdrop] Could not load live weather from Open-Meteo or wttr.in");
+        return;
+      }
       const fetchedAt = Date.now();
       try {
         setLocalStorageItem(
           WEATHER_CACHE_KEY,
-          { condition: liveCondition, temperatureC, city: geo.city, fetchedAt },
+          {
+            condition: result.liveCondition,
+            temperatureC: result.temperatureC,
+            city: result.city,
+            fetchedAt,
+          },
           CachedWeatherSchema,
         );
       } catch {
@@ -233,14 +298,14 @@ export async function refreshWeatherBackdrop(force = false): Promise<void> {
       }
       emit({
         ...state,
-        liveCondition,
-        condition: state.override ?? liveCondition,
-        temperatureC,
-        city: geo.city,
+        liveCondition: result.liveCondition,
+        condition: state.override ?? result.liveCondition,
+        temperatureC: result.temperatureC,
+        city: result.city,
         fetchedAt,
       });
-    } catch {
-      // Keep existing/cached condition silently if offline.
+    } catch (error) {
+      console.warn("[weather-backdrop] Failed to refresh weather:", error);
     } finally {
       inflight = null;
     }

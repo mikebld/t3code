@@ -130,7 +130,7 @@ export const SidebarWeatherStatusRow = memo(function SidebarWeatherStatusRow() {
         <Icon className="size-3 shrink-0 text-white/85" />
         {weather.temperatureC !== null ? (
           <span className="shrink-0 font-medium text-white/95 tabular-nums">
-            {`${weather.temperatureC}°`}
+            {`${weather.temperatureC}°C`}
           </span>
         ) : null}
         <span className="shrink-0 text-white/80">{conditionLabel}</span>

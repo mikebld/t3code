@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   fallbackWeatherConditionForHour,
   mapWmoCodeToWeatherCondition,
+  mapWwoCodeToWeatherCondition,
 } from "./weatherBackdrop.logic";
 
 describe("weatherBackdrop.logic", () => {
@@ -23,5 +24,16 @@ describe("weatherBackdrop.logic", () => {
     expect(fallbackWeatherConditionForHour(12)).toBe("clear-day");
     expect(fallbackWeatherConditionForHour(23)).toBe("clear-night");
     expect(fallbackWeatherConditionForHour(5)).toBe("clear-night");
+  });
+
+  it("maps WorldWeatherOnline fallback codes accurately", () => {
+    expect(mapWwoCodeToWeatherCondition(113, true)).toBe("clear-day");
+    expect(mapWwoCodeToWeatherCondition(113, false)).toBe("clear-night");
+    expect(mapWwoCodeToWeatherCondition(116, true)).toBe("partly-cloudy-day");
+    expect(mapWwoCodeToWeatherCondition(122, true)).toBe("overcast");
+    expect(mapWwoCodeToWeatherCondition(248, true)).toBe("fog");
+    expect(mapWwoCodeToWeatherCondition(296, true)).toBe("rain");
+    expect(mapWwoCodeToWeatherCondition(332, false)).toBe("snow");
+    expect(mapWwoCodeToWeatherCondition(389, true)).toBe("thunderstorm");
   });
 });
