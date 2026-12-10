@@ -104,7 +104,7 @@ export const SidebarWeatherStatusRow = memo(function SidebarWeatherStatusRow() {
   };
 
   return (
-    <div className="relative z-10 -mt-1 flex min-w-0 items-center px-3 pb-1.5">
+    <div className="relative z-10 flex min-w-0 items-center px-3 pt-0.5 pb-2">
       <SharedTooltipTrigger
         render={
           <button
@@ -116,7 +116,7 @@ export const SidebarWeatherStatusRow = memo(function SidebarWeatherStatusRow() {
               event.preventDefault();
               setWeatherBackdropOverride(null);
             }}
-            className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-2xs text-white/80 transition-colors outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-inset"
+            className="group -mx-1.5 inline-flex max-w-full cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-white/8 focus-visible:ring-2 focus-visible:ring-inset"
           />
         }
         label={
@@ -127,26 +127,31 @@ export const SidebarWeatherStatusRow = memo(function SidebarWeatherStatusRow() {
         side="bottom"
         align="start"
       >
-        <Icon className="size-3 shrink-0 text-white/85" />
         {weather.temperatureC !== null ? (
-          <span className="shrink-0 font-medium text-white/95 tabular-nums">
-            {`${weather.temperatureC}°C`}
+          <span className="shrink-0 text-2xl leading-none font-light tracking-tight text-white/95 tabular-nums drop-shadow-xs">
+            {`${weather.temperatureC}°`}
           </span>
-        ) : null}
-        <span className="shrink-0 text-white/80">{conditionLabel}</span>
-        {weather.city ? (
-          <>
-            <span aria-hidden="true" className="shrink-0 text-white/40">
-              {"·"}
+        ) : (
+          <Icon className="size-5 shrink-0 text-white/85 drop-shadow-xs" />
+        )}
+        <span className="flex min-w-0 flex-col justify-center gap-0.5">
+          <span className="flex items-center gap-1.5 text-xs leading-none font-medium text-white/90 drop-shadow-xs">
+            {weather.temperatureC !== null ? (
+              <Icon className="size-3 shrink-0 text-white/80" />
+            ) : null}
+            <span className="truncate">{conditionLabel}</span>
+            {weather.override !== null ? (
+              <span className="shrink-0 rounded-sm bg-white/15 px-1 py-0.5 text-3xs leading-none text-white/85">
+                {gt`Preview`}
+              </span>
+            ) : null}
+          </span>
+          {weather.city ? (
+            <span className="truncate text-2xs leading-tight text-white/60 drop-shadow-xs">
+              {weather.city}
             </span>
-            <span className="min-w-0 truncate text-white/65">{weather.city}</span>
-          </>
-        ) : null}
-        {weather.override !== null ? (
-          <span className="shrink-0 rounded-sm bg-white/15 px-1 text-3xs text-white/85">
-            {gt`Preview`}
-          </span>
-        ) : null}
+          ) : null}
+        </span>
       </SharedTooltipTrigger>
     </div>
   );
