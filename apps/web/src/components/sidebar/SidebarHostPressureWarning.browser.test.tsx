@@ -73,11 +73,14 @@ function setup(machines: Record<string, Partial<HostPressure>>, disconnected: st
 }
 
 describe("SidebarHostPressureWarning", () => {
-  it("names the machine when only one of several is strained", async () => {
+  it("names the machine and inline reason when only one of several is strained", async () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
     await using screen = await render(<SidebarHostPressureWarning />);
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("cups is low on memory");
+    expect(screen.container.textContent).toContain("cups");
+    expect(screen.container.textContent).toContain("Memory");
+    expect(screen.container.textContent).toContain("Low memory");
+    expect(screen.container.textContent).toContain("codex");
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
@@ -100,6 +103,8 @@ describe("SidebarHostPressureWarning", () => {
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("cups is overloaded");
+    expect(screen.container.textContent).toContain("cups");
+    expect(screen.container.textContent).toContain("CPU");
+    expect(screen.container.textContent).toContain("CPU saturated");
   });
 });

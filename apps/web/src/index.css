@@ -416,8 +416,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --alert-glass-tint: transparent;
   background:
     linear-gradient(
-      color-mix(in srgb, var(--alert-glass-tint) 4%, transparent),
-      color-mix(in srgb, var(--alert-glass-tint) 4%, transparent)
+      105deg,
+      color-mix(in srgb, var(--alert-glass-tint) 9%, transparent),
+      color-mix(in srgb, var(--alert-glass-tint) 3%, transparent) 60%,
+      transparent
     ),
     color-mix(in srgb, var(--background) var(--glass-opacity), transparent) !important;
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));

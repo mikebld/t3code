@@ -18,13 +18,18 @@ const PROVIDER_UPDATE_PILL_EXIT_MS = 180;
 
 const PROVIDER_UPDATE_PILL_STYLES = {
   loading:
-    "bg-sidebar-control-surface text-sidebar-foreground group-has-[button[data-provider-update-main]:hover]/provider-update:bg-sidebar-row-hover",
+    "border-sidebar-border/80 bg-sidebar-control-surface/90 text-sidebar-foreground group-has-[button[data-provider-update-main]:hover]/provider-update:bg-sidebar-row-hover",
   success:
-    "bg-sidebar-control-surface text-sidebar-foreground group-has-[button[data-provider-update-main]:hover]/provider-update:bg-sidebar-row-hover",
+    "border-sidebar-border/80 bg-sidebar-control-surface/90 text-sidebar-foreground group-has-[button[data-provider-update-main]:hover]/provider-update:bg-sidebar-row-hover",
   warning:
-    "bg-warning/12 text-warning group-has-[button[data-provider-update-main]:hover]/provider-update:bg-warning/18",
+    "border-warning/25 bg-sidebar-control-surface/90 bg-linear-to-r from-warning/10 via-warning/4 to-transparent text-sidebar-foreground group-has-[button[data-provider-update-main]:hover]/provider-update:border-warning/40 group-has-[button[data-provider-update-main]:hover]/provider-update:from-warning/16",
   error:
-    "bg-destructive/12 text-destructive group-has-[button[data-provider-update-main]:hover]/provider-update:bg-destructive/18",
+    "border-error/30 bg-sidebar-control-surface/90 bg-linear-to-r from-error/12 via-error/5 to-transparent text-sidebar-foreground group-has-[button[data-provider-update-main]:hover]/provider-update:border-error/45 group-has-[button[data-provider-update-main]:hover]/provider-update:from-error/18",
+} as const;
+
+const PROVIDER_UPDATE_PILL_ICON_BADGE_STYLES = {
+  warning: "bg-warning/14 text-warning ring-warning/25",
+  error: "bg-error/14 text-error ring-error/30",
 } as const;
 
 const PROVIDER_UPDATE_PILL_PROGRESS_STYLES = {
@@ -147,11 +152,17 @@ export function SidebarProviderUpdatePill() {
     return null;
   }
 
+  const isAlertTone = displayedView.tone === "warning" || displayedView.tone === "error";
+  const showInlineDescription =
+    isAlertTone &&
+    displayedView.description.trim().length > 0 &&
+    displayedView.description.trim() !== displayedView.title.trim();
+
   return (
     <div
-      className={`group/provider-update relative mx-(--sidebar-row-content-inset) flex min-h-7 shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transform-gpu transition-all duration-180 ease-drawer will-change-transform ${
-        PROVIDER_UPDATE_PILL_STYLES[displayedView.tone]
-      } ${
+      className={`group/provider-update relative mx-(--sidebar-row-content-inset) flex min-h-7 shrink-0 overflow-hidden rounded-xl border text-2xs leading-4 font-medium shadow-xs/5 backdrop-blur-xs transform-gpu transition-all duration-180 ease-drawer will-change-transform ${
+        isAlertTone ? "items-start" : "items-center"
+      } ${PROVIDER_UPDATE_PILL_STYLES[displayedView.tone]} ${
         exitingKey === displayedView.key
           ? "pointer-events-none translate-y-1.5 opacity-0"
           : "translate-y-0 opacity-100"
@@ -171,26 +182,50 @@ export function SidebarProviderUpdatePill() {
           }
         />
       ) : null}
-      <div className="pointer-events-none absolute inset-0 rounded-lg transition-colors" />
+      <div className="pointer-events-none absolute inset-0 rounded-xl transition-colors" />
       <SharedTooltipTrigger
         render={
           <button
             type="button"
             aria-label={displayedView.description}
             data-provider-update-main
-            className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
+            className={`relative z-[1] flex min-w-0 flex-1 cursor-pointer text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+              isAlertTone ? "items-start gap-2.5 px-2.5 py-2" : "items-center gap-2 px-2.5 py-1.5"
+            }`}
             onClick={openProviderSettings}
           >
             {displayedView.tone === "loading" ? (
               <Spinner size="sm" className="shrink-0" />
             ) : displayedView.tone === "success" ? (
-              <CircleCheckIcon className="size-3.5 shrink-0" />
-            ) : displayedView.tone === "error" ? (
-              <TriangleAlertIcon className="size-3.5 shrink-0" />
+              <CircleCheckIcon className="size-3.5 shrink-0 text-success" />
             ) : (
-              <DownloadIcon className="size-3.5 shrink-0" />
+              <span
+                aria-hidden="true"
+                className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md ring-1 ring-inset ${
+                  PROVIDER_UPDATE_PILL_ICON_BADGE_STYLES[displayedView.tone]
+                }`}
+              >
+                {displayedView.tone === "error" ? (
+                  <TriangleAlertIcon className="size-3.5 shrink-0" />
+                ) : (
+                  <DownloadIcon className="size-3.5 shrink-0" />
+                )}
+              </span>
             )}
-            <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span
+                className={`min-w-0 wrap-break-word ${
+                  isAlertTone ? "text-xs leading-4 font-medium text-sidebar-foreground" : ""
+                }`}
+              >
+                {displayedView.title}
+              </span>
+              {showInlineDescription ? (
+                <span className="line-clamp-2 min-w-0 text-2xs leading-tight font-normal text-muted-foreground">
+                  {displayedView.description}
+                </span>
+              ) : null}
+            </span>
           </button>
         }
         label={displayedView.description}
@@ -201,7 +236,9 @@ export function SidebarProviderUpdatePill() {
             <button
               type="button"
               aria-label={gt`Dismiss provider update notice`}
-              className="relative z-[1] mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-70 outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={`relative z-[1] flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-70 outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                isAlertTone ? "mt-1.5 mr-1.5" : "mr-1"
+              }`}
               onClick={() => startExit(displayedView.key, null, displayedView.dismissKeys)}
             >
               <XIcon className="size-3.5 shrink-0" />

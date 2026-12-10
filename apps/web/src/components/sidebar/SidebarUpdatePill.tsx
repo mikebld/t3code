@@ -131,7 +131,12 @@ function SidebarUpdateArchitectureWarningContent() {
   if (!visible || !description) return null;
 
   return (
-    <Alert variant="warning">
+    <Alert
+      variant="warning"
+      size="compact"
+      controlAlignment="first-line"
+      className="mx-(--sidebar-row-content-inset)"
+    >
       <TriangleAlertIcon />
       <AlertTitle>
         <T>Intel build on Apple Silicon</T>
