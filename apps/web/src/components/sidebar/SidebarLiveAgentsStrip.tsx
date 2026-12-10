@@ -144,10 +144,10 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
       <div className="mt-1.5" data-sidebar-live-agents="minimized">
         <div
           className={cn(
-            "flex items-center gap-1.5 rounded-lg border px-2 py-1 transition-colors",
+            "flex items-center gap-1.5 rounded-lg border px-2 py-1 backdrop-blur-xs transition-colors",
             hasAttention
-              ? "border-warning/40 bg-warning-surface/40"
-              : "border-sidebar-border/80 bg-sidebar-control-surface/60",
+              ? "border-warning/40 bg-warning-surface/50"
+              : "border-sidebar-border/80 bg-sidebar/65",
           )}
         >
           <button
@@ -243,10 +243,10 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
     <div className="mt-1.5" data-sidebar-live-agents="expanded">
       <div
         className={cn(
-          "overflow-hidden rounded-lg border transition-colors",
+          "overflow-hidden rounded-lg border backdrop-blur-xs transition-colors",
           hasAttention
-            ? "border-warning/40 bg-warning-surface/40"
-            : "border-sidebar-border/80 bg-sidebar-control-surface/40",
+            ? "border-warning/40 bg-warning-surface/50"
+            : "border-sidebar-border/80 bg-sidebar/65",
         )}
       >
         <div className="flex items-center justify-between gap-1 border-b border-sidebar-border/50 px-2.5 py-1">

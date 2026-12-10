@@ -67,15 +67,15 @@ export const SidebarWeatherBackdrop = memo(function SidebarWeatherBackdrop() {
     <div
       aria-hidden="true"
       data-sidebar-weather-backdrop={condition}
-      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-28 select-none overflow-hidden"
+      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-64 select-none overflow-hidden"
     >
       <img
         src={src}
         alt=""
         decoding="async"
-        className="size-full object-cover object-center transition-opacity duration-500"
+        className="size-full object-cover object-top transition-opacity duration-500"
       />
-      <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/10 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/15 to-transparent" />
     </div>
   );
 });
