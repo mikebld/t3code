@@ -60,9 +60,9 @@ export function SidebarThreadHeader({
     : gt`New thread`;
 
   return (
-    <div className="flex items-center gap-0.5 rounded-lg border border-sidebar-border/80 bg-sidebar/72 p-0.5 backdrop-blur-sm transition-colors focus-within:border-ring/60 focus-within:bg-sidebar/88">
-      <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm font-medium text-sidebar-foreground/85 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:text-sidebar-foreground">
-        <SearchIcon className="size-3.5 shrink-0 text-sidebar-foreground/75" />
+    <div className="sidebar-search-glass flex items-center gap-0.5 rounded-xl p-1 transition-[background,border-color,box-shadow] duration-150">
+      <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-sm font-medium text-sidebar-foreground/90 transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:text-sidebar-foreground">
+        <SearchIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput
           ref={searchInputRef}
           nativeInput
@@ -126,7 +126,7 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center border-l border-sidebar-border/60 pl-0.5">
+      <div className="flex shrink-0 items-center border-l border-sidebar-foreground/15 pl-0.5">
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
