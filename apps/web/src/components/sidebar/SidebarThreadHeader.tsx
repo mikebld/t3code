@@ -60,9 +60,9 @@ export function SidebarThreadHeader({
     : gt`New thread`;
 
   return (
-    <div className="flex items-center gap-1.5">
-      <div className="sidebar-search-glass flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-sidebar-foreground/90 transition-colors">
-        <SearchIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
+    <div className="sidebar-search-on-backdrop flex items-center gap-1">
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover focus-within:bg-black/30 focus-within:ring-1 focus-within:ring-inset focus-within:ring-white/25 focus-within:backdrop-blur-xs">
+        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" strokeWidth={2.15} />
         <SidebarInput
           ref={searchInputRef}
           nativeInput
@@ -90,7 +90,7 @@ export function SidebarThreadHeader({
                 <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Recent searches`} />
               }
             >
-              <HistoryIcon className="size-3" />
+              <HistoryIcon className="size-3.5 text-(--sidebar-icon-color)" />
             </MenuTrigger>
             <MenuPopup align="end" finalFocus={searchInputRef}>
               {history.queries.map((query) => (
@@ -126,7 +126,7 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
-      <div className="sidebar-search-glass flex h-8 shrink-0 items-center rounded-lg px-0.5">
+      <div className="flex shrink-0 items-center gap-0.5">
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
