@@ -75,7 +75,7 @@ export const SidebarWeatherBackdrop = memo(function SidebarWeatherBackdrop() {
         decoding="async"
         className="size-full object-cover object-top transition-opacity duration-500"
       />
-      <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/15 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/22 to-transparent" />
     </div>
   );
 });
