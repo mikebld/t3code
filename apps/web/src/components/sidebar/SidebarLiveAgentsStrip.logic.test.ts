@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildLiveAgentsModel,
   classifyLiveAgentPriority,
   resolveLiveStripAutoMinimized,
   selectLiveAgentThreads,
@@ -12,9 +13,10 @@ function mockThread(
   id: string,
   overrides: Partial<EnvironmentThreadShell> = {},
 ): EnvironmentThreadShell {
+  const threadId = ThreadId.make(id);
   return {
     environmentId: EnvironmentId.make("env-1"),
-    id: ThreadId.make(id),
+    id: threadId,
     projectId: ProjectId.make("proj-1"),
     title: `Thread ${id}`,
     updatedAt: "2026-12-09T10:00:00.000Z",
@@ -24,9 +26,16 @@ function mockThread(
     hasPendingUserInput: false,
     pendingSubagentRequest: null,
     pendingGuestMessageCount: 0,
+    pendingBackgroundTasks: [],
     remoteWorking: false,
     blockedOnThreadWait: false,
     runtime: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: threadId,
+    },
+    delegatedFrom: null,
     ...overrides,
   } as EnvironmentThreadShell;
 }
@@ -65,6 +74,117 @@ describe("SidebarLiveAgentsStrip.logic", () => {
     ]);
 
     expect(result.map((entry) => entry.thread.id)).toEqual(["approval", "input", "working"]);
+  });
+
+  it("nests running subagent threads under their parent and tracks counts separately", () => {
+    const parent = mockThread("parent-1", {
+      title: "Announcement text in dark mode",
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+      updatedAt: "2026-12-09T11:00:00.000Z",
+    });
+    const child = mockThread("sub-1", {
+      title: "Neon re-check: announcement colour",
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+      updatedAt: "2026-12-09T12:00:00.000Z",
+      lineage: {
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+        rootThreadId: parent.id,
+      },
+    });
+    const other = mockThread("main-2", {
+      title: "Check open web PRs",
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+      updatedAt: "2026-12-09T11:30:00.000Z",
+    });
+
+    const model = buildLiveAgentsModel([other, parent, child]);
+
+    expect(model.mainThreadCount).toBe(2);
+    expect(model.subagentCount).toBe(1);
+    expect(model.orphanSubagents).toHaveLength(0);
+    expect(model.groups.map((g) => g.parent.id)).toEqual(["parent-1", "main-2"]);
+    expect(model.groups[0]!.subagents.map((s) => s.thread?.id)).toEqual(["sub-1"]);
+  });
+
+  it("includes an idle parent waiting on a live subagent and elevates group priority on subagent approval", () => {
+    const waitingParent = mockThread("parent-wait", {
+      title: "Parent waiting",
+      blockedOnThreadWait: true,
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+    });
+    const approvalSubagent = mockThread("sub-approval", {
+      title: "Needs approval",
+      hasPendingApprovals: true,
+      lineage: {
+        parentThreadId: waitingParent.id,
+        relationshipToParent: "subagent",
+        rootThreadId: waitingParent.id,
+      },
+    });
+    const workingMain = mockThread("main-working", {
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+    });
+
+    const model = buildLiveAgentsModel([workingMain, waitingParent, approvalSubagent]);
+
+    expect(model.mainThreadCount).toBe(2);
+    expect(model.subagentCount).toBe(1);
+    expect(model.attentionCount).toBe(1);
+    expect(model.subagentAttentionCount).toBe(1);
+    expect(model.groups[0]!.parent.id).toBe("parent-wait");
+    expect(model.groups[0]!.parentPriority).toBeNull();
+    expect(model.groups[0]!.groupPriority).toBe("approval");
+  });
+
+  it("surfaces inline background subagent tasks without duplicating child threads and tracks remote orphans", () => {
+    const parent = mockThread("parent-tasks", {
+      title: "Host thread",
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+      pendingBackgroundTasks: [
+        {
+          taskId: "bg-1",
+          kind: "subagent",
+          description: "Inspect schema",
+        },
+        {
+          taskId: "bg-2",
+          kind: "subagent",
+          description: "Linked child",
+          childThreadId: ThreadId.make("child-live"),
+        },
+      ],
+    });
+    const liveChild = mockThread("child-live", {
+      title: "Linked child thread",
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+      lineage: {
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+        rootThreadId: parent.id,
+      },
+    });
+    const remoteOrphan = mockThread("remote-sub", {
+      title: "Remote delegated review",
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("env-remote"),
+        threadId: ThreadId.make("remote-parent"),
+        title: "Remote parent",
+      },
+    });
+
+    const model = buildLiveAgentsModel([parent, liveChild, remoteOrphan]);
+
+    expect(model.mainThreadCount).toBe(1);
+    expect(model.subagentCount).toBe(3);
+    expect(model.groups[0]!.subagents).toHaveLength(2);
+    expect(model.groups[0]!.subagents.map((item) => item.kind).toSorted()).toEqual([
+      "task",
+      "thread",
+    ]);
+    expect(model.orphanSubagents).toHaveLength(1);
+    expect(model.orphanSubagents[0]!.parentTitle).toBe("Remote parent");
   });
 
   it("auto-minimizes on scroll with hysteresis and refuses to bounce on short lists", () => {

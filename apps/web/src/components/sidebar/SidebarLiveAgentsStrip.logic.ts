@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isDelegatedAppThread } from "@t3tools/contracts";
 
 export type LiveAgentPriority = "approval" | "input" | "working";
 
@@ -9,11 +10,105 @@ export interface LiveAgentEntry {
   readonly priority: LiveAgentPriority;
 }
 
+export interface LiveSubagentItem {
+  readonly key: string;
+  readonly kind: "thread" | "task";
+  readonly title: string;
+  readonly priority: LiveAgentPriority;
+  readonly targetThread: EnvironmentThreadShell;
+  readonly targetThreadKey: string;
+  readonly thread: EnvironmentThreadShell | null;
+  readonly threadKey: string | null;
+  readonly parentTitle: string | null;
+}
+
+export interface LiveAgentGroup {
+  readonly parent: EnvironmentThreadShell;
+  readonly parentKey: string;
+  /** Null when the parent thread is idle/waiting and shown only because it owns running subagents. */
+  readonly parentPriority: LiveAgentPriority | null;
+  readonly groupPriority: LiveAgentPriority;
+  readonly subagents: readonly LiveSubagentItem[];
+}
+
+export interface LiveAgentsModel {
+  readonly groups: readonly LiveAgentGroup[];
+  readonly orphanSubagents: readonly LiveSubagentItem[];
+  readonly mainThreadCount: number;
+  readonly subagentCount: number;
+  readonly attentionCount: number;
+  readonly subagentAttentionCount: number;
+}
+
 const PRIORITY_RANK: Record<LiveAgentPriority, number> = {
   approval: 0,
   input: 1,
   working: 2,
 };
+
+function higherPriority(left: LiveAgentPriority, right: LiveAgentPriority): LiveAgentPriority {
+  return PRIORITY_RANK[left] <= PRIORITY_RANK[right] ? left : right;
+}
+
+export function isSubagentLiveThread(
+  thread: Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom">,
+): boolean {
+  return isDelegatedAppThread({
+    lineage: thread.lineage ?? {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: "" as EnvironmentThreadShell["id"],
+    },
+    delegatedFrom: thread.delegatedFrom ?? undefined,
+  });
+}
+
+function directParentKeyOf(thread: EnvironmentThreadShell): string | null {
+  if (thread.delegatedFrom != null) {
+    return scopedThreadKey({
+      environmentId: thread.delegatedFrom.environmentId,
+      threadId: thread.delegatedFrom.threadId,
+    });
+  }
+  if (
+    thread.lineage?.relationshipToParent === "subagent" &&
+    thread.lineage.parentThreadId != null
+  ) {
+    return scopedThreadKey({
+      environmentId: thread.environmentId,
+      threadId: thread.lineage.parentThreadId,
+    });
+  }
+  return null;
+}
+
+function resolveRootParentThread(
+  subagent: EnvironmentThreadShell,
+  threadByKey: ReadonlyMap<string, EnvironmentThreadShell>,
+): EnvironmentThreadShell | null {
+  const visited = new Set<string>([
+    scopedThreadKey({ environmentId: subagent.environmentId, threadId: subagent.id }),
+  ]);
+  let current: EnvironmentThreadShell | null = subagent;
+  let nearestFoundParent: EnvironmentThreadShell | null = null;
+
+  while (current !== null) {
+    const parentKey = directParentKeyOf(current);
+    if (parentKey === null || visited.has(parentKey)) break;
+    visited.add(parentKey);
+    const parent = threadByKey.get(parentKey) ?? null;
+    if (parent === null) break;
+    nearestFoundParent = parent;
+    if (!isSubagentLiveThread(parent)) {
+      return parent;
+    }
+    current = parent;
+  }
+
+  return nearestFoundParent !== null && !isSubagentLiveThread(nearestFoundParent)
+    ? nearestFoundParent
+    : null;
+}
 
 export function classifyLiveAgentPriority(
   thread: Pick<
@@ -54,6 +149,16 @@ export function classifyLiveAgentPriority(
   return null;
 }
 
+function sortByPriorityAndUpdatedAt<
+  T extends { readonly priority: LiveAgentPriority; readonly updatedAt: string },
+>(items: T[]): T[] {
+  return items.sort((left, right) => {
+    const rankDiff = PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority];
+    if (rankDiff !== 0) return rankDiff;
+    return right.updatedAt.localeCompare(left.updatedAt);
+  });
+}
+
 export function selectLiveAgentThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
 ): readonly LiveAgentEntry[] {
@@ -75,6 +180,171 @@ export function selectLiveAgentThreads(
     return rightTs.localeCompare(leftTs);
   });
   return entries;
+}
+
+export function buildLiveAgentsModel(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): LiveAgentsModel {
+  const threadByKey = new Map<string, EnvironmentThreadShell>();
+  for (const thread of threads) {
+    if (thread.archivedAt != null || thread.deletedAt != null) continue;
+    threadByKey.set(
+      scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      thread,
+    );
+  }
+
+  const parentPriorityByKey = new Map<string, LiveAgentPriority | null>();
+  const subagentsByParentKey = new Map<string, Array<LiveSubagentItem & { updatedAt: string }>>();
+  const orphanSubagentsWithTs: Array<LiveSubagentItem & { updatedAt: string }> = [];
+  const liveChildThreadKeys = new Set<string>();
+
+  for (const thread of threadByKey.values()) {
+    const priority = classifyLiveAgentPriority(thread);
+    if (priority === null) continue;
+    const key = scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id });
+
+    if (!isSubagentLiveThread(thread)) {
+      parentPriorityByKey.set(key, priority);
+      continue;
+    }
+
+    liveChildThreadKeys.add(key);
+    const rootParent = resolveRootParentThread(thread, threadByKey);
+    const parentTitle = rootParent?.title.trim() || thread.delegatedFrom?.title.trim() || null;
+
+    const item: LiveSubagentItem & { updatedAt: string } = {
+      key: `thread:${key}`,
+      kind: "thread",
+      title: thread.title.trim(),
+      priority,
+      targetThread: thread,
+      targetThreadKey: key,
+      thread,
+      threadKey: key,
+      parentTitle,
+      updatedAt: thread.updatedAt ?? "",
+    };
+
+    if (rootParent !== null) {
+      const rootParentKey = scopedThreadKey({
+        environmentId: rootParent.environmentId,
+        threadId: rootParent.id,
+      });
+      if (!parentPriorityByKey.has(rootParentKey)) {
+        parentPriorityByKey.set(rootParentKey, null);
+      }
+      const bucket = subagentsByParentKey.get(rootParentKey) ?? [];
+      bucket.push(item);
+      subagentsByParentKey.set(rootParentKey, bucket);
+    } else {
+      orphanSubagentsWithTs.push(item);
+    }
+  }
+
+  // Also include inline background subagent tasks that do not have a live child thread shell.
+  for (const thread of threadByKey.values()) {
+    if (isSubagentLiveThread(thread)) continue;
+    const tasks = thread.pendingBackgroundTasks ?? [];
+    if (tasks.length === 0) continue;
+    const parentKey = scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id });
+
+    for (const task of tasks) {
+      if (task.kind !== "subagent") continue;
+      if (task.childThreadId != null) {
+        const childKey = scopedThreadKey({
+          environmentId: thread.environmentId,
+          threadId: task.childThreadId,
+        });
+        if (liveChildThreadKeys.has(childKey)) continue;
+      }
+
+      if (!parentPriorityByKey.has(parentKey)) {
+        parentPriorityByKey.set(parentKey, null);
+      }
+      const bucket = subagentsByParentKey.get(parentKey) ?? [];
+      bucket.push({
+        key: `task:${parentKey}:${task.taskId}`,
+        kind: "task",
+        title: task.description?.trim() ?? "",
+        priority: task.needsUserAction === true ? "input" : "working",
+        targetThread: thread,
+        targetThreadKey: parentKey,
+        thread: null,
+        threadKey: null,
+        parentTitle: thread.title.trim() || null,
+        updatedAt: task.needsUserActionAt ?? thread.updatedAt ?? "",
+      });
+      subagentsByParentKey.set(parentKey, bucket);
+    }
+  }
+
+  const groupsWithTs: Array<LiveAgentGroup & { priority: LiveAgentPriority; updatedAt: string }> =
+    [];
+  let subagentCount = 0;
+  let attentionCount = 0;
+  let subagentAttentionCount = 0;
+
+  for (const [parentKey, parentPriority] of parentPriorityByKey) {
+    const parent = threadByKey.get(parentKey);
+    if (!parent) continue;
+    const rawSubagents = sortByPriorityAndUpdatedAt(subagentsByParentKey.get(parentKey) ?? []);
+    const subagents: LiveSubagentItem[] = rawSubagents.map(({ updatedAt: _u, ...rest }) => rest);
+    subagentCount += subagents.length;
+
+    let groupPriority: LiveAgentPriority = parentPriority ?? "working";
+    if (parentPriority !== null && parentPriority !== "working") {
+      attentionCount += 1;
+    }
+    let latestTs = parent.updatedAt ?? "";
+    for (const sub of rawSubagents) {
+      groupPriority = higherPriority(groupPriority, sub.priority);
+      if (sub.priority !== "working") {
+        attentionCount += 1;
+        subagentAttentionCount += 1;
+      }
+      if (sub.updatedAt > latestTs) {
+        latestTs = sub.updatedAt;
+      }
+    }
+
+    groupsWithTs.push({
+      parent,
+      parentKey,
+      parentPriority,
+      groupPriority,
+      subagents,
+      priority: groupPriority,
+      updatedAt: latestTs,
+    });
+  }
+
+  sortByPriorityAndUpdatedAt(groupsWithTs);
+  sortByPriorityAndUpdatedAt(orphanSubagentsWithTs);
+
+  for (const orphan of orphanSubagentsWithTs) {
+    subagentCount += 1;
+    if (orphan.priority !== "working") {
+      attentionCount += 1;
+      subagentAttentionCount += 1;
+    }
+  }
+
+  const groups: LiveAgentGroup[] = groupsWithTs.map(
+    ({ priority: _p, updatedAt: _u, ...rest }) => rest,
+  );
+  const orphanSubagents: LiveSubagentItem[] = orphanSubagentsWithTs.map(
+    ({ updatedAt: _u, ...rest }) => rest,
+  );
+
+  return {
+    groups,
+    orphanSubagents,
+    mainThreadCount: groups.length,
+    subagentCount,
+    attentionCount,
+    subagentAttentionCount,
+  };
 }
 
 const AUTO_MINIMIZE_SCROLL_TOP_PX = 40;
