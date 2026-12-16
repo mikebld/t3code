@@ -28,6 +28,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
@@ -184,6 +185,7 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
   isDraftSplit,
   background,
   onFocusPane,
+  onSelectPane,
   onReferencePane,
   onNewThreadInSplit,
   onClosePane,
@@ -195,6 +197,10 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
   readonly isDraftSplit: boolean;
   readonly background: boolean;
   readonly onFocusPane: (paneIndex: number) => void;
+  readonly onSelectPane: (
+    threadRef: ScopedThreadRef,
+    options?: { readonly focusComposer?: boolean },
+  ) => void;
   readonly onReferencePane: (paneIndex: number, threadRef: ScopedThreadRef, title: string) => void;
   readonly onNewThreadInSplit: (anchorRef: ScopedThreadRef, projectRef: ScopedProjectRef) => void;
   readonly onClosePane: (threadRef: ScopedThreadRef) => void;
@@ -240,10 +246,23 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
       : null;
 
   const focusAsPrimary = useStableCallback(() => {
-    if (isDraftSplit) setPendingDraftSplit(null);
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(threadRef),
+    onSelectPane(threadRef);
+  });
+
+  const handlePaneClickCapture = useStableCallback((event: ReactMouseEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target === null || !event.currentTarget.contains(target)) return;
+    if (target.closest("[data-split-pane-actions]")) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+      return;
+    }
+    const clickedComposer = Boolean(
+      target.closest('[contenteditable="true"], textarea, [data-thread-context-drop]'),
+    );
+    queueMicrotask(() => {
+      onSelectPane(threadRef, { focusComposer: clickedComposer });
     });
   });
 
@@ -274,14 +293,16 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
     <section
       aria-label={title}
       data-side-chat-pane
+      data-split-selected="false"
       data-split-pane-index={paneIndex}
       onFocusCapture={() => onFocusPane(paneIndex)}
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+      onClickCapture={handlePaneClickCapture}
+      className="group/split-pane relative flex min-h-0 min-w-0 cursor-pointer flex-col overflow-hidden bg-background transition-colors"
       style={{ order: paneOrder(paneIndex), flex: `${ratio} 1 0%` }}
     >
       <header
         className={cn(
-          "flex h-(--workspace-topbar-height) min-h-(--workspace-topbar-height) shrink-0 items-center gap-1.5 border-b border-border/50 bg-background px-2.5",
+          "flex h-(--workspace-topbar-height) min-h-(--workspace-topbar-height) shrink-0 items-center gap-1.5 border-b border-border/50 bg-sidebar/35 px-2.5 transition-colors group-hover/split-pane:bg-sidebar/20",
           isElectron && "drag-region",
           paneIndex === 0 && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
@@ -291,23 +312,36 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
             render={
               <button
                 type="button"
-                onClick={focusAsPrimary}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  focusAsPrimary();
+                }}
                 className="flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left transition-colors [-webkit-app-region:no-drag] hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               />
             }
-            label={gt`Focus pane controls here`}
+            label={gt`Click anywhere in this pane to select it`}
             side="bottom"
           >
-            {project ? <ProjectFavicon project={project} className="size-3.5 shrink-0" /> : null}
-            <span className="truncate text-sm font-medium text-foreground">{title}</span>
+            {project ? (
+              <ProjectFavicon
+                project={project}
+                className="size-3.5 shrink-0 opacity-75 group-hover/split-pane:opacity-100"
+              />
+            ) : null}
+            <span className="truncate text-sm font-medium text-muted-foreground transition-colors group-hover/split-pane:text-foreground">
+              {title}
+            </span>
             {projectLabel ? (
-              <span className="hidden truncate text-xs text-muted-foreground xl:inline">
+              <span className="hidden truncate text-xs text-muted-foreground/75 xl:inline">
                 {projectLabel}
               </span>
             ) : null}
           </SharedTooltipTrigger>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+        <div
+          data-split-pane-actions
+          className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
+        >
           <SharedTooltipTrigger
             render={
               <Button
@@ -384,7 +418,7 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
           </SharedTooltipTrigger>
         </div>
       </header>
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden opacity-72 transition-opacity duration-150 group-hover/split-pane:opacity-92">
         <BackgroundThreadContext value>
           <HiddenThreadContext value={background}>
             <ComposerHandleContext value={null}>
@@ -401,6 +435,10 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
           </HiddenThreadContext>
         </BackgroundThreadContext>
       </div>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-20 transition-shadow group-hover/split-pane:ring-1 group-hover/split-pane:ring-inset group-hover/split-pane:ring-border/70"
+      />
     </section>
   );
 });
@@ -418,6 +456,7 @@ export function SplitThreadWorkspace({
   const { groups, dragPreview, pendingDraftSplit } = useSplitThreadState();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastFocusedPaneRef = useRef<number>(0);
+  const pendingFocusComposerKeyRef = useRef<string | null>(null);
   const [resizingDivider, setResizingDivider] = useState<number | null>(null);
 
   const primaryServerRef = primaryTarget.kind === "server" ? primaryTarget.threadRef : null;
@@ -504,6 +543,19 @@ export function SplitThreadWorkspace({
     lastFocusedPaneRef.current = index;
   });
 
+  const handleSelectPane = useStableCallback(
+    (threadRef: ScopedThreadRef, options?: { readonly focusComposer?: boolean }) => {
+      if (isDraftSplit) setPendingDraftSplit(null);
+      if (options?.focusComposer) {
+        pendingFocusComposerKeyRef.current = scopedThreadKey(threadRef);
+      }
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(threadRef),
+      });
+    },
+  );
+
   const handleReferencePane = useStableCallback(
     (sourceIndex: number, threadRef: ScopedThreadRef, title: string) => {
       const container = containerRef.current;
@@ -554,7 +606,7 @@ export function SplitThreadWorkspace({
     removeThreadFromSplit(threadRef);
   });
 
-  const focusComposerInPane = (index: number) => {
+  const focusComposerInPane = useStableCallback((index: number) => {
     const target = containerRef.current?.querySelector<HTMLElement>(
       `[data-split-pane-index="${index}"] [contenteditable="true"], [data-split-pane-index="${index}"] textarea`,
     );
@@ -562,7 +614,21 @@ export function SplitThreadWorkspace({
       lastFocusedPaneRef.current = index;
       target.focus();
     }
-  };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores composer focus onto the newly selected split pane after navigation
+  useEffect(() => {
+    if (background || primaryServerRef === null) return;
+    const pendingKey = pendingFocusComposerKeyRef.current;
+    if (pendingKey === null || scopedThreadKey(primaryServerRef) !== pendingKey) return;
+    pendingFocusComposerKeyRef.current = null;
+    const frameId = window.requestAnimationFrame(() => {
+      focusComposerInPane(primaryIndex);
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [background, focusComposerInPane, primaryIndex, primaryServerRef]);
 
   const handleSplitShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat) return;
@@ -619,6 +685,18 @@ export function SplitThreadWorkspace({
       action === "focus-prev"
         ? (safeCurrent - 1 + paneCount) % paneCount
         : (safeCurrent + 1) % paneCount;
+    const targetThread =
+      !isDraftSplit && activeServerSplit !== null
+        ? (activeServerSplit.group.threads[nextIndex] ?? null)
+        : null;
+    if (
+      targetThread !== null &&
+      (primaryServerRef === null ||
+        scopedThreadKey(targetThread) !== scopedThreadKey(primaryServerRef))
+    ) {
+      handleSelectPane(targetThread, { focusComposer: true });
+      return;
+    }
     focusComposerInPane(nextIndex);
   });
 
@@ -698,6 +776,7 @@ export function SplitThreadWorkspace({
 
       <div
         data-split-primary={hasSplit || incomingInsertPreview !== null ? "true" : undefined}
+        data-split-selected={hasSplit ? "true" : undefined}
         data-split-pane-index={primaryIndex}
         onFocusCapture={() => handleFocusPane(primaryIndex)}
         className={cn(
@@ -715,6 +794,18 @@ export function SplitThreadWorkspace({
         }}
       >
         <ThreadRouteView target={primaryTarget} background={background} bare />
+        {hasSplit ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 bg-primary"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-30 ring-1 ring-inset ring-primary/25"
+            />
+          </>
+        ) : null}
       </div>
 
       {hasSplit
@@ -751,6 +842,7 @@ export function SplitThreadWorkspace({
           isDraftSplit={isDraftSplit}
           background={background}
           onFocusPane={handleFocusPane}
+          onSelectPane={handleSelectPane}
           onReferencePane={handleReferencePane}
           onNewThreadInSplit={handleNewThreadInSplit}
           onClosePane={handleClosePane}
