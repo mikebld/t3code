@@ -19,6 +19,7 @@ export interface LiveSubagentItem {
   readonly targetThreadKey: string;
   readonly thread: EnvironmentThreadShell | null;
   readonly threadKey: string | null;
+  readonly providerInstanceId: string | null;
   readonly parentTitle: string | null;
 }
 
@@ -222,6 +223,7 @@ export function buildLiveAgentsModel(
       targetThreadKey: key,
       thread,
       threadKey: key,
+      providerInstanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
       parentTitle,
       updatedAt: thread.updatedAt ?? "",
     };
@@ -272,6 +274,7 @@ export function buildLiveAgentsModel(
         targetThreadKey: parentKey,
         thread: null,
         threadKey: null,
+        providerInstanceId: task.providerInstanceId ?? null,
         parentTitle: thread.title.trim() || null,
         updatedAt: task.needsUserActionAt ?? thread.updatedAt ?? "",
       });

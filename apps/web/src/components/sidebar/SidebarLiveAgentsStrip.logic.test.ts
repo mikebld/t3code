@@ -35,6 +35,11 @@ function mockThread(
       relationshipToParent: null,
       rootThreadId: threadId,
     },
+    modelSelection: {
+      provider: "antigravity",
+      instanceId: "antigravity",
+      model: "gemini-4-neon",
+    },
     delegatedFrom: null,
     ...overrides,
   } as EnvironmentThreadShell;

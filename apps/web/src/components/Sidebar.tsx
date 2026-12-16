@@ -3996,6 +3996,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threads={threads}
                 routeThreadKey={routeThreadKey}
                 projectByKey={projectByKey}
+                providerEntriesByEnvironment={providerEntriesByEnvironment}
                 scrollAnchorRef={sidebarContentRef}
                 onOpenThread={navigateToThread}
                 onAltClickThread={handleAltClickSplitStable}

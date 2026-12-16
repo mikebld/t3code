@@ -55,7 +55,7 @@ export function SidebarSplitIncomingSlot({
   );
 }
 
-function SplitGroupRow({
+function SplitGroupSegment({
   threadRef,
   isFocused,
   paneNumber,
@@ -86,66 +86,81 @@ function SplitGroupRow({
       : null;
   const title = shell?.title.trim() || gt`Thread`;
   const statusPill = shell ? resolveThreadStatusPill({ thread: shell }) : null;
+  const tooltipLabel = statusPill ? `${title} · ${m(statusPill.label)}` : title;
 
   return (
     <div
       ref={setDragNodeRef}
       data-thread-item={threadKey}
       className={cn(
-        "group/split-row relative flex w-full min-w-0 items-center transition-colors data-[split-thread-over]:bg-primary/6 data-[split-thread-over]:ring-1 data-[split-thread-over]:ring-inset data-[split-thread-over]:ring-primary/45",
+        "group/split-row relative flex h-7 min-w-0 items-center rounded-md transition-colors data-[split-thread-over]:bg-primary/12 data-[split-thread-over]:ring-1 data-[split-thread-over]:ring-inset data-[split-thread-over]:ring-primary/50",
+        isFocused
+          ? "bg-sidebar-row-active text-sidebar-foreground ring-1 ring-inset ring-sidebar-border/90 shadow-2xs"
+          : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
       )}
     >
-      <button
-        type="button"
-        {...dragListeners}
-        onClick={() => onOpen(threadRef)}
-        className={cn(
-          "flex w-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active",
-          isFocused ? "font-medium text-sidebar-foreground" : "text-sidebar-muted-foreground",
-        )}
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            {...dragListeners}
+            onClick={() => onOpen(threadRef)}
+            className="flex h-full w-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
+          />
+        }
+        label={tooltipLabel}
+        side="bottom"
       >
-        {project ? (
-          <ProjectFavicon project={project} className="size-3.5 shrink-0" />
-        ) : (
-          <span
-            aria-hidden="true"
-            className="inline-flex size-3.5 shrink-0 items-center justify-center text-3xs font-medium text-muted-foreground/70 tabular-nums"
-          >
-            {paneNumber}
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate">{title}</span>
         {hoveredSplitTitle !== null ? (
-          <SidebarSplitIncomingSlot title={hoveredSplitTitle} />
-        ) : statusPill ? (
-          <SharedTooltipTrigger
-            render={
+          <span className="flex min-w-0 flex-1 items-center gap-1 text-3xs font-medium text-primary">
+            <Columns2Icon className="size-3 shrink-0" />
+            <span className="min-w-0 truncate">{hoveredSplitTitle}</span>
+          </span>
+        ) : (
+          <>
+            {project ? (
+              <ProjectFavicon project={project} className="size-3.5 shrink-0" />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-xs bg-muted/60 text-3xs font-medium text-muted-foreground tabular-nums"
+              >
+                {paneNumber}
+              </span>
+            )}
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate",
+                paneCount > 2 ? "text-3xs" : "text-2xs",
+                isFocused && "font-medium",
+              )}
+            >
+              {title}
+            </span>
+            {statusPill ? (
               <span
                 role="img"
                 aria-label={m(statusPill.label)}
-                className="inline-flex shrink-0 items-center justify-center group-hover/split-row:hidden"
-              />
-            }
-            label={m(statusPill.label)}
-            side="right"
-          >
-            <span
-              className={cn(
-                "size-1.5 rounded-full",
-                statusPill.dotClass,
-                statusPill.pulse && "animate-pulse",
-              )}
-            />
-          </SharedTooltipTrigger>
-        ) : isFocused ? (
-          <span
-            aria-hidden="true"
-            className="size-1.5 shrink-0 rounded-full bg-primary/80 group-hover/split-row:hidden"
-          />
-        ) : null}
-      </button>
+                className={cn(
+                  "inline-flex shrink-0 items-center justify-center",
+                  paneCount > 2 && "group-hover/split-row:hidden",
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    statusPill.dotClass,
+                    statusPill.pulse && "animate-pulse",
+                  )}
+                />
+              </span>
+            ) : null}
+          </>
+        )}
+      </SharedTooltipTrigger>
+
       {hoveredSplitTitle === null && paneCount > 2 ? (
-        <span className="mr-1 shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover/split-row:opacity-100 pointer-coarse:opacity-100">
+        <span className="mr-0.5 hidden shrink-0 group-hover/split-row:flex focus-within:flex pointer-coarse:flex">
           <SharedTooltipTrigger
             render={
               <Button
@@ -160,7 +175,7 @@ function SplitGroupRow({
             }
             label={gt`Remove from split`}
           >
-            <XIcon className="size-3" />
+            <XIcon className="size-2.5" />
           </SharedTooltipTrigger>
         </span>
       ) : null}
@@ -197,78 +212,20 @@ const SplitGroupCard = memo(function SplitGroupCard({
       data-sidebar-split-pair={splitGroupKey(group)}
       data-active={isActiveGroup ? "true" : undefined}
       className={cn(
-        "group/split-pair relative overflow-hidden rounded-lg border transition-colors",
+        "group/split-pair relative rounded-lg border p-0.5 transition-colors",
         isActiveGroup
-          ? "border-primary/40 bg-sidebar-row-selected/50"
-          : "border-sidebar-border/80 bg-sidebar-control-surface/40",
+          ? "border-sidebar-border bg-sidebar-control-surface/85 shadow-2xs"
+          : "border-sidebar-border/65 bg-sidebar-control-surface/40 hover:border-sidebar-border",
       )}
     >
-      <div className="flex items-center justify-between gap-1 border-b border-sidebar-border/50 px-2.5 py-1">
-        <span className="inline-flex items-center gap-1.5 text-3xs font-medium text-muted-foreground">
-          <Columns2Icon className={cn("size-3", isActiveGroup && "text-primary")} />
-          <span>{gt`Split`}</span>
-          {group.threads.length > 2 ? (
-            <span className="rounded-sm bg-muted/70 px-1 text-3xs tabular-nums">
-              {group.threads.length}
-            </span>
-          ) : null}
-        </span>
-        <span className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/split-pair:opacity-100 pointer-coarse:opacity-100">
-          {canAddPane ? (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-tiny"
-                  aria-label={gt`New thread in split`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onNewThreadInSplit(anchorRef, anchorProjectRef);
-                  }}
-                />
-              }
-              label={gt`New thread in split`}
-            >
-              <PlusIcon className="size-3" />
-            </SharedTooltipTrigger>
-          ) : null}
-          <SharedTooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-tiny"
-                aria-label={gt`Rotate split panes`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  rotateSplitGroup(anchorRef);
-                }}
-              />
-            }
-            label={group.threads.length === 2 ? gt`Swap panes` : gt`Rotate panes`}
-          >
-            <ArrowLeftRightIcon className="size-3" />
-          </SharedTooltipTrigger>
-          <SharedTooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-tiny"
-                aria-label={gt`Unsplit threads`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  dissolveSplitGroup(anchorRef);
-                }}
-              />
-            }
-            label={gt`Unsplit`}
-          >
-            <XIcon className="size-3" />
-          </SharedTooltipTrigger>
-        </span>
-      </div>
-      <div className="flex flex-col divide-y divide-sidebar-border/50">
+      <div
+        className={cn(
+          "grid items-center gap-0.5",
+          group.threads.length === 2 ? "grid-cols-2" : "grid-cols-3",
+        )}
+      >
         {group.threads.map((threadRef, index) => (
-          <SplitGroupRow
+          <SplitGroupSegment
             key={scopedThreadKey(threadRef)}
             threadRef={threadRef}
             isFocused={routeThreadKey === scopedThreadKey(threadRef)}
@@ -280,6 +237,59 @@ const SplitGroupCard = memo(function SplitGroupCard({
           />
         ))}
       </div>
+
+      <span className="pointer-events-none absolute inset-y-0.5 right-0.5 z-10 flex items-center gap-0.5 rounded-md border border-sidebar-border bg-sidebar/95 px-0.5 opacity-0 shadow-sm backdrop-blur-sm transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/split-pair:pointer-events-auto group-hover/split-pair:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+        {canAddPane ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-tiny"
+                aria-label={gt`New thread in split`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onNewThreadInSplit(anchorRef, anchorProjectRef);
+                }}
+              />
+            }
+            label={gt`New thread in split`}
+          >
+            <PlusIcon className="size-3" />
+          </SharedTooltipTrigger>
+        ) : null}
+        <SharedTooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-tiny"
+              aria-label={gt`Rotate split panes`}
+              onClick={(event) => {
+                event.stopPropagation();
+                rotateSplitGroup(anchorRef);
+              }}
+            />
+          }
+          label={group.threads.length === 2 ? gt`Swap panes` : gt`Rotate panes`}
+        >
+          <ArrowLeftRightIcon className="size-3" />
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-tiny"
+              aria-label={gt`Unsplit threads`}
+              onClick={(event) => {
+                event.stopPropagation();
+                dissolveSplitGroup(anchorRef);
+              }}
+            />
+          }
+          label={gt`Unsplit`}
+        >
+          <XIcon className="size-3" />
+        </SharedTooltipTrigger>
+      </span>
     </div>
   );
 });

@@ -4,6 +4,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT } from "gt-react";
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
 import {
@@ -15,6 +16,8 @@ import {
 } from "react";
 
 import { cn } from "../../lib/utils";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
@@ -23,6 +26,7 @@ import {
   type LiveAgentPriority,
   type LiveSubagentItem,
 } from "./SidebarLiveAgentsStrip.logic";
+import type { SidebarProviderEntry } from "./SidebarThreadRow";
 
 function priorityBadgeStyle(priority: LiveAgentPriority): {
   readonly dotClass: string;
@@ -51,12 +55,80 @@ function priorityBadgeStyle(priority: LiveAgentPriority): {
   }
 }
 
+interface ResolvedLiveModelInfo {
+  readonly providerEntry: SidebarProviderEntry | null;
+  readonly label: string | null;
+}
+
+function resolveThreadModelInfo(
+  thread: EnvironmentThreadShell,
+  providerEntriesByEnvironment: ReadonlyMap<string, ReadonlyMap<string, SidebarProviderEntry>>,
+): ResolvedLiveModelInfo {
+  const envProviders = providerEntriesByEnvironment.get(thread.environmentId);
+  const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const providerEntry = envProviders?.get(instanceId) ?? null;
+  const selectedModel = providerEntry?.models.find(
+    (model) => model.slug === thread.modelSelection.model,
+  );
+  const label = selectedModel
+    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
+    : formatModelSlugName(thread.modelSelection.model);
+
+  return {
+    providerEntry,
+    label: label.trim() || null,
+  };
+}
+
+function resolveSubagentModelInfo(
+  sub: LiveSubagentItem,
+  providerEntriesByEnvironment: ReadonlyMap<string, ReadonlyMap<string, SidebarProviderEntry>>,
+): ResolvedLiveModelInfo {
+  if (sub.thread !== null) {
+    return resolveThreadModelInfo(sub.thread, providerEntriesByEnvironment);
+  }
+  const envProviders = providerEntriesByEnvironment.get(sub.targetThread.environmentId);
+  if (sub.providerInstanceId !== null) {
+    const taskProvider = envProviders?.get(sub.providerInstanceId) ?? null;
+    const parentInstanceId =
+      sub.targetThread.runtime?.providerInstanceId ?? sub.targetThread.modelSelection.instanceId;
+    if (taskProvider !== null && sub.providerInstanceId !== parentInstanceId) {
+      return {
+        providerEntry: taskProvider,
+        label: taskProvider.displayName,
+      };
+    }
+  }
+  return resolveThreadModelInfo(sub.targetThread, providerEntriesByEnvironment);
+}
+
+function LiveModelMeta({ info }: { readonly info: ResolvedLiveModelInfo }) {
+  if (info.providerEntry === null && info.label === null) return null;
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-3xs leading-tight text-muted-foreground/80">
+      {info.providerEntry ? (
+        <ProviderInstanceIcon
+          driverKind={info.providerEntry.driverKind}
+          displayName={info.providerEntry.displayName}
+          accentColor={info.providerEntry.accentColor}
+          acpRegistryAgentId={info.providerEntry.acpRegistryAgentId}
+          acpRegistryIconUrl={info.providerEntry.acpRegistryIconUrl}
+          size="compact"
+          iconClassName="size-2.5 opacity-80"
+        />
+      ) : null}
+      {info.label ? <span className="min-w-0 truncate">{info.label}</span> : null}
+    </span>
+  );
+}
+
 const MAX_MINIMIZED_PILLS = 5;
 
 export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
   threads,
   routeThreadKey,
   projectByKey,
+  providerEntriesByEnvironment,
   scrollAnchorRef,
   onOpenThread,
   onAltClickThread,
@@ -64,6 +136,10 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly routeThreadKey: string | null;
   readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
+  readonly providerEntriesByEnvironment: ReadonlyMap<
+    string,
+    ReadonlyMap<string, SidebarProviderEntry>
+  >;
   readonly scrollAnchorRef: RefObject<HTMLElement | null>;
   readonly onOpenThread: (threadRef: ScopedThreadRef) => void;
   readonly onAltClickThread: (threadRef: ScopedThreadRef) => void;
@@ -175,9 +251,11 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
     const style = priorityBadgeStyle(sub.priority);
     const isActive = sub.threadKey !== null && routeThreadKey === sub.threadKey;
     const title = sub.title || gt`Subagent`;
+    const modelInfo = resolveSubagentModelInfo(sub, providerEntriesByEnvironment);
     const tooltip = [
       gt`Subagent`,
       title,
+      modelInfo.label,
       sub.parentTitle ? gt`in ${{ parent: sub.parentTitle }}` : null,
       priorityLabel(sub.priority),
       sub.kind === "thread" ? gt`⌥-click to split` : null,
@@ -194,7 +272,7 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
             data-sidebar-live-subagent={sub.kind}
             onClick={(event) => handleThreadClick(ref, sub.kind === "thread", event)}
             className={cn(
-              "relative flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-1 pr-2.5 text-left text-2xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active",
+              "relative flex w-full min-w-0 cursor-pointer items-start gap-1.5 py-1.5 pr-2.5 text-left text-2xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active",
               nested ? "pl-6" : "pl-2.5",
               isActive
                 ? "bg-sidebar-row-active/60 font-medium text-sidebar-foreground"
@@ -208,7 +286,7 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-4 shrink-0 items-center justify-center rounded-sm ring-1 ring-inset",
+            "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm ring-1 ring-inset",
             sub.priority === "approval"
               ? "bg-warning/16 text-warning ring-warning/30"
               : sub.priority === "input"
@@ -218,23 +296,32 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
         >
           <BotIcon className="size-2.5" />
         </span>
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {!nested ? (
-          <span className="shrink-0 rounded-sm bg-muted/65 px-1 py-0.5 text-3xs leading-none font-medium text-muted-foreground">
-            {gt`Sub`}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate leading-tight">{title}</span>
+            {!nested ? (
+              <span className="shrink-0 rounded-sm bg-muted/65 px-1 py-0.5 text-3xs leading-none font-medium text-muted-foreground">
+                {gt`Sub`}
+              </span>
+            ) : null}
+            <span
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 text-3xs font-medium",
+                style.textClass,
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-1.5 rounded-full",
+                  style.dotClass,
+                  style.pulse && "animate-pulse",
+                )}
+              />
+              <span>{priorityLabel(sub.priority)}</span>
+            </span>
           </span>
-        ) : null}
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 text-3xs font-medium",
-            style.textClass,
-          )}
-        >
-          <span
-            aria-hidden="true"
-            className={cn("size-1.5 rounded-full", style.dotClass, style.pulse && "animate-pulse")}
-          />
-          <span>{priorityLabel(sub.priority)}</span>
+          <LiveModelMeta info={modelInfo} />
         </span>
       </SharedTooltipTrigger>
     );
@@ -312,9 +399,19 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
               const ref = scopeThreadRef(item.thread.environmentId, item.thread.id);
               const project =
                 projectByKey.get(`${item.thread.environmentId}:${item.thread.projectId}`) ?? null;
+              const modelInfo = resolveThreadModelInfo(item.thread, providerEntriesByEnvironment);
               const style = priorityBadgeStyle(item.priority);
               const isActive = routeThreadKey === item.key;
               const title = item.thread.title.trim() || gt`Thread`;
+              const tooltip = [
+                item.isSubagent ? gt`Subagent` : null,
+                title,
+                modelInfo.label,
+                priorityLabel(item.priority),
+                gt`⌥-click to split`,
+              ]
+                .filter((part): part is string => part !== null)
+                .join(" · ");
 
               return (
                 <SharedTooltipTrigger
@@ -322,7 +419,7 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                   render={
                     <button
                       type="button"
-                      aria-label={`${item.isSubagent ? `${gt`Subagent`} · ` : ""}${title} · ${priorityLabel(item.priority)}`}
+                      aria-label={tooltip}
                       onClick={(event) => handleThreadClick(ref, true, event)}
                       className={cn(
                         "relative inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset",
@@ -330,7 +427,7 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                       )}
                     />
                   }
-                  label={`${item.isSubagent ? `${gt`Subagent`} · ` : ""}${title} · ${priorityLabel(item.priority)} · ${gt`⌥-click to split`}`}
+                  label={tooltip}
                   side="bottom"
                 >
                   {item.isSubagent ? (
@@ -463,11 +560,12 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
           </span>
         </div>
 
-        <div className="flex max-h-52 flex-col divide-y divide-sidebar-border/40 overflow-y-auto">
+        <div className="flex max-h-60 flex-col divide-y divide-sidebar-border/40 overflow-y-auto">
           {model.groups.map((group) => {
             const ref = scopeThreadRef(group.parent.environmentId, group.parent.id);
             const project =
               projectByKey.get(`${group.parent.environmentId}:${group.parent.projectId}`) ?? null;
+            const modelInfo = resolveThreadModelInfo(group.parent, providerEntriesByEnvironment);
             const statusPriority = group.parentPriority ?? group.groupPriority;
             const style = priorityBadgeStyle(statusPriority);
             const isActive = routeThreadKey === group.parentKey;
@@ -479,7 +577,7 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
               <div key={group.parentKey} className="flex flex-col">
                 <div
                   className={cn(
-                    "flex w-full min-w-0 items-center gap-1.5 pr-2 transition-colors hover:bg-sidebar-row-hover",
+                    "flex w-full min-w-0 items-start gap-1.5 pr-2 transition-colors hover:bg-sidebar-row-hover",
                     isActive
                       ? "bg-sidebar-row-active/60 font-medium text-sidebar-foreground"
                       : "text-sidebar-muted-foreground",
@@ -488,82 +586,87 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                   <button
                     type="button"
                     onClick={(event) => handleThreadClick(ref, true, event)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 pl-2.5 text-left text-xs outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
+                    className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-1.5 pl-2.5 text-left text-xs outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
                   >
                     {project ? (
-                      <ProjectFavicon project={project} className="size-3.5 shrink-0" />
+                      <ProjectFavicon project={project} className="mt-0.5 size-3.5 shrink-0" />
                     ) : (
                       <span
                         aria-hidden="true"
-                        className={cn("size-1.5 shrink-0 rounded-full", style.dotClass)}
+                        className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", style.dotClass)}
                       />
                     )}
-                    <span className="min-w-0 flex-1 truncate">
-                      {group.parent.title.trim() || gt`Thread`}
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="min-w-0 truncate leading-tight">
+                        {group.parent.title.trim() || gt`Thread`}
+                      </span>
+                      <LiveModelMeta info={modelInfo} />
                     </span>
                   </button>
 
-                  {hasSubagents ? (
-                    <SharedTooltipTrigger
-                      render={
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            toggleParentSubagents(group.parentKey);
-                          }}
-                          aria-expanded={!isSubagentsCollapsed}
-                          aria-label={
-                            isSubagentsCollapsed ? gt`Expand subagents` : gt`Collapse subagents`
-                          }
+                  <span className="mt-1.5 flex shrink-0 items-center gap-1.5">
+                    {hasSubagents ? (
+                      <SharedTooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              toggleParentSubagents(group.parentKey);
+                            }}
+                            aria-expanded={!isSubagentsCollapsed}
+                            aria-label={
+                              isSubagentsCollapsed ? gt`Expand subagents` : gt`Collapse subagents`
+                            }
+                            className={cn(
+                              "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm px-1 py-0.5 text-3xs font-medium tabular-nums transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+                              isSubagentsCollapsed && hasSubagentAttention
+                                ? "bg-warning/16 text-warning-foreground ring-1 ring-inset ring-warning/30 hover:bg-warning/24"
+                                : "bg-muted/60 text-muted-foreground hover:bg-sidebar-row-active hover:text-sidebar-foreground",
+                            )}
+                          />
+                        }
+                        label={isSubagentsCollapsed ? gt`Show subagents` : gt`Hide subagents`}
+                        side="top"
+                      >
+                        <BotIcon className="size-2.5 shrink-0" />
+                        <span>{group.subagents.length}</span>
+                        {isSubagentsCollapsed ? (
+                          <ChevronRightIcon className="size-2.5 shrink-0 opacity-75" />
+                        ) : (
+                          <ChevronDownIcon className="size-2.5 shrink-0 opacity-75" />
+                        )}
+                      </SharedTooltipTrigger>
+                    ) : null}
+
+                    {group.parentPriority !== null ? (
+                      <span
+                        className={cn(
+                          "inline-flex shrink-0 items-center gap-1 pr-0.5 text-3xs font-medium",
+                          style.textClass,
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
                           className={cn(
-                            "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm px-1 py-0.5 text-3xs font-medium tabular-nums transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
-                            isSubagentsCollapsed && hasSubagentAttention
-                              ? "bg-warning/16 text-warning-foreground ring-1 ring-inset ring-warning/30 hover:bg-warning/24"
-                              : "bg-muted/60 text-muted-foreground hover:bg-sidebar-row-active hover:text-sidebar-foreground",
+                            "size-1.5 rounded-full",
+                            style.dotClass,
+                            style.pulse && "animate-pulse",
                           )}
                         />
-                      }
-                      label={isSubagentsCollapsed ? gt`Show subagents` : gt`Hide subagents`}
-                      side="top"
-                    >
-                      <BotIcon className="size-2.5 shrink-0" />
-                      <span>{group.subagents.length}</span>
-                      {isSubagentsCollapsed ? (
-                        <ChevronRightIcon className="size-2.5 shrink-0 opacity-75" />
-                      ) : (
-                        <ChevronDownIcon className="size-2.5 shrink-0 opacity-75" />
-                      )}
-                    </SharedTooltipTrigger>
-                  ) : null}
-
-                  {group.parentPriority !== null ? (
-                    <span
-                      className={cn(
-                        "inline-flex shrink-0 items-center gap-1 pr-0.5 text-3xs font-medium",
-                        style.textClass,
-                      )}
-                    >
+                        <span>{priorityLabel(group.parentPriority)}</span>
+                      </span>
+                    ) : (
                       <span
                         aria-hidden="true"
                         className={cn(
-                          "size-1.5 rounded-full",
+                          "mr-0.5 size-1.5 shrink-0 rounded-full",
                           style.dotClass,
                           style.pulse && "animate-pulse",
                         )}
                       />
-                      <span>{priorityLabel(group.parentPriority)}</span>
-                    </span>
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "mr-0.5 size-1.5 shrink-0 rounded-full",
-                        style.dotClass,
-                        style.pulse && "animate-pulse",
-                      )}
-                    />
-                  )}
+                    )}
+                  </span>
                 </div>
 
                 {hasSubagents && !isSubagentsCollapsed ? (
