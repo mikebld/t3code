@@ -219,12 +219,14 @@ function watchThread(thread: EnvironmentThreadShell): void {
     const projection = result.value.data.value;
     const sample = extractProjectionOutputTotals(projection);
     const delta = reconcileThreadOutputSample(entry.accumulator, sample);
-    if (delta <= 0) return;
+    if (delta.total <= 0) return;
 
     const nowMs = Date.now();
     const activeInstanceId = projection.thread.modelSelection.instanceId ?? entry.instanceId;
     const driverKind = inferDriverKind(entry.environmentId, activeInstanceId);
-    recordDriverTokens(sampleState, driverKind, delta, nowMs);
+    const activityKind =
+      delta.reasoning > 0 && delta.reasoning >= delta.total / 2 ? "thinking" : "output";
+    recordDriverTokens(sampleState, driverKind, delta.total, nowMs, activityKind);
     lastTokenAtMs = nowMs;
     syncTicker();
     emit();

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildOutputMeterSnapshot,
+  buildSmoothMeterPaths,
   computeNiceScaleMax,
   createOutputMeterState,
   createThreadOutputAccumulator,
@@ -17,23 +18,26 @@ const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 
 describe("agentOutputMeter.logic", () => {
-  it("computes accurate steady-state tok/s and 60s window totals across drivers", () => {
+  it("computes accurate steady-state tok/s, peak, thinking activity, and 60s window totals", () => {
     const state = createOutputMeterState();
     const baseMs = 1_000_000;
 
     // 100 tokens per 500ms bucket over 3 buckets = steady 200 tok/s
-    recordDriverTokens(state, ANTIGRAVITY, 100, baseMs);
-    recordDriverTokens(state, ANTIGRAVITY, 100, baseMs + 500);
-    recordDriverTokens(state, ANTIGRAVITY, 100, baseMs + 1_000);
-    recordDriverTokens(state, CODEX, 50, baseMs - 10_000);
+    recordDriverTokens(state, ANTIGRAVITY, 100, baseMs, "thinking");
+    recordDriverTokens(state, ANTIGRAVITY, 100, baseMs + 500, "thinking");
+    recordDriverTokens(state, ANTIGRAVITY, 100, baseMs + 1_000, "thinking");
+    recordDriverTokens(state, CODEX, 50, baseMs - 10_000, "output");
 
     const snap = buildOutputMeterSnapshot(state, baseMs + 1_000, [ANTIGRAVITY, CODEX]);
     expect(snap.totalTokensInWindow).toBe(350);
+    expect(snap.peakTokPerSec).toBe(200);
     expect(snap.series[0]!.driverKind).toBe(ANTIGRAVITY);
     expect(snap.series[0]!.currentTokPerSec).toBe(200);
-    expect(snap.series[0]!.points).toHaveLength(OUTPUT_METER_BUCKET_COUNT);
+    expect(snap.series[0]!.activity).toBe("thinking");
+    expect(snap.series[0]!.points).toHaveLength(OUTPUT_METER_BUCKET_COUNT + 1);
     expect(snap.series[1]!.driverKind).toBe(CODEX);
     expect(snap.series[1]!.currentTokPerSec).toBe(0);
+    expect(snap.series[1]!.activity).toBe("idle");
     expect(snap.series[1]!.totalTokensInWindow).toBe(50);
   });
 
@@ -57,7 +61,7 @@ describe("agentOutputMeter.logic", () => {
     expect(computeNiceScaleMax(343)).toBe(400);
   });
 
-  it("extracts estimated streaming tokens and exact provider usage separately", () => {
+  it("separates streamed thinking tokens from output tokens and exact provider usage", () => {
     const projection = {
       messages: [
         { role: "user", text: "ignored user prompt ".repeat(50) },
@@ -75,37 +79,74 @@ describe("agentOutputMeter.logic", () => {
       "messages" | "turnItems" | "providerTurns"
     >;
 
-    // 400 + 200 + 200 + 10 = 810 chars / 4 = 203 tokens; reported = 380 tokens.
     expect(extractProjectionOutputTotals(projection)).toEqual({
-      estimatedTokens: 203,
+      reasoningTokens: 50,
+      outputTokens: 153,
       reportedTokens: 380,
+      reportedReasoningTokens: 80,
     });
   });
 
-  it("streams live thinking/text deltas even on long threads where historical reported usage exceeds text length, and reconciles exact hidden tokens without double-counting", () => {
+  it("reconciles live thinking and output deltas on long threads without double-counting", () => {
     const acc = createThreadOutputAccumulator();
 
-    // Baseline on a long thread: historical reportedTokens (65_000) >> estimatedTokens (40_000).
     expect(
-      reconcileThreadOutputSample(acc, { estimatedTokens: 40_000, reportedTokens: 65_000 }),
-    ).toBe(0);
+      reconcileThreadOutputSample(acc, {
+        reasoningTokens: 10_000,
+        outputTokens: 30_000,
+        reportedTokens: 65_000,
+        reportedReasoningTokens: 20_000,
+      }),
+    ).toEqual({ total: 0, reasoning: 0 });
 
-    // Live reasoning + reply streams +250 estimated tokens before usage flush.
+    // Live thinking burst streams +200 reasoning tokens.
     expect(
-      reconcileThreadOutputSample(acc, { estimatedTokens: 40_250, reportedTokens: 65_000 }),
-    ).toBe(250);
+      reconcileThreadOutputSample(acc, {
+        reasoningTokens: 10_200,
+        outputTokens: 30_000,
+        reportedTokens: 65_000,
+        reportedReasoningTokens: 20_000,
+      }),
+    ).toEqual({ total: 200, reasoning: 200 });
 
-    // Exact provider turn usage arrives with +400 output + hidden reasoning tokens -> only +150 net top-up.
+    // Reply streams +50 output tokens.
     expect(
-      reconcileThreadOutputSample(acc, { estimatedTokens: 40_250, reportedTokens: 65_400 }),
-    ).toBe(150);
+      reconcileThreadOutputSample(acc, {
+        reasoningTokens: 10_200,
+        outputTokens: 30_050,
+        reportedTokens: 65_000,
+        reportedReasoningTokens: 20_000,
+      }),
+    ).toEqual({ total: 50, reasoning: 0 });
 
-    // Next turn streams +100 estimated tokens, provider reports +90 (lower than estimate) -> 0 extra.
+    // Provider reports +400 total (+350 reasoning) -> net top-up is +150, attributed to reasoning.
     expect(
-      reconcileThreadOutputSample(acc, { estimatedTokens: 40_350, reportedTokens: 65_400 }),
-    ).toBe(100);
-    expect(
-      reconcileThreadOutputSample(acc, { estimatedTokens: 40_350, reportedTokens: 65_490 }),
-    ).toBe(0);
+      reconcileThreadOutputSample(acc, {
+        reasoningTokens: 10_200,
+        outputTokens: 30_050,
+        reportedTokens: 65_400,
+        reportedReasoningTokens: 20_350,
+      }),
+    ).toEqual({ total: 150, reasoning: 150 });
+  });
+
+  it("generates smooth monotone cubic Bezier curves clamped within plot bounds", () => {
+    const { linePath, areaPath, stepX } = buildSmoothMeterPaths({
+      points: [0, 0, 180, 90, 0, 200],
+      scaleMax: 200,
+      width: 200,
+      plotTop: 12,
+      plotBottom: 60,
+    });
+
+    expect(stepX).toBe(50);
+    expect(linePath.startsWith("M -50.00 60.00 C")).toBe(true);
+    expect(areaPath.endsWith("L 200.00 60 L -50.00 60 Z")).toBe(true);
+    // Ensure no control point overshoots past plotBottom (60) or above plotTop (12).
+    const coords = [...linePath.matchAll(/(-?\d+\.\d+) (\d+\.\d+)/g)].map((m) => Number(m[2]));
+    for (const y of coords) {
+      expect(y).toBeGreaterThanOrEqual(12);
+      expect(y).toBeLessThanOrEqual(60);
+    }
   });
 });

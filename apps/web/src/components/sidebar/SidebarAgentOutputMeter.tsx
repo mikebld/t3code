@@ -1,13 +1,25 @@
 import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
-import { memo } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import { cn } from "../../lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-import { formatCompactTokenCount } from "./agentOutputMeter.logic";
+import {
+  buildSmoothMeterPaths,
+  formatCompactTokenCount,
+  OUTPUT_METER_BUCKET_COUNT,
+  OUTPUT_METER_BUCKET_MS,
+} from "./agentOutputMeter.logic";
 import {
   setAgentOutputMeterOpen,
   toggleAgentOutputMeterOpen,
@@ -15,10 +27,11 @@ import {
 } from "./agentOutputMeterStore";
 
 const SVG_WIDTH = 200;
-const SVG_HEIGHT = 72;
+const SVG_HEIGHT = 76;
 const PLOT_TOP = 12;
-const PLOT_BOTTOM = 60;
+const PLOT_BOTTOM = 64;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
+const PLOT_MID = PLOT_TOP + PLOT_HEIGHT / 2;
 
 const SERIES_COLOR_BY_DRIVER: Readonly<Record<string, string>> = {
   antigravity: "#38bdf8",
@@ -43,25 +56,40 @@ function yForRate(rate: number, scaleMax: number): number {
   return PLOT_BOTTOM - (clamped / scaleMax) * PLOT_HEIGHT;
 }
 
-function buildPolylinePath(points: readonly number[], scaleMax: number): string {
-  if (points.length === 0) return "";
-  if (points.length === 1) {
-    const y = yForRate(points[0]!, scaleMax).toFixed(2);
-    return `M 0 ${y} L ${SVG_WIDTH} ${y}`;
-  }
-  const stepX = SVG_WIDTH / (points.length - 1);
-  let path = "";
-  for (let index = 0; index < points.length; index += 1) {
-    const x = (index * stepX).toFixed(2);
-    const y = yForRate(points[index]!, scaleMax).toFixed(2);
-    path += index === 0 ? `M ${x} ${y}` : ` L ${x} ${y}`;
-  }
-  return path;
-}
-
 export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
   const gt = useGT();
-  const { isOpen, snapshot } = useAgentOutputMeter();
+  const svgInstanceId = useId();
+  const { isOpen, hasLiveOutput, snapshot } = useAgentOutputMeter();
+  const plotGroupRef = useRef<SVGGElement | null>(null);
+  const plotAreaRef = useRef<HTMLDivElement | null>(null);
+  const [hoverBucketIndex, setHoverBucketIndex] = useState<number | null>(null);
+
+  const shouldGlide = isOpen && (hasLiveOutput || snapshot.totalTokensInWindow > 0);
+  const bucketOriginMs = snapshot.bucketOriginMs;
+  const visibleIntervals = Math.max(1, OUTPUT_METER_BUCKET_COUNT - 1);
+  const stepX = SVG_WIDTH / visibleIntervals;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives 60fps horizontal SVG glide via direct DOM transform while tokens are flowing
+  useEffect(() => {
+    const group = plotGroupRef.current;
+    if (!group) return;
+    if (!shouldGlide || hoverBucketIndex !== null) {
+      group.setAttribute("transform", "translate(0 0)");
+      return;
+    }
+
+    let frameId = 0;
+    const renderFrame = () => {
+      const elapsed = Math.max(0, Date.now() - bucketOriginMs);
+      const phase = Math.min(1, elapsed / OUTPUT_METER_BUCKET_MS);
+      group.setAttribute("transform", `translate(${(-phase * stepX).toFixed(2)} 0)`);
+      frameId = window.requestAnimationFrame(renderFrame);
+    };
+    frameId = window.requestAnimationFrame(renderFrame);
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [bucketOriginMs, hoverBucketIndex, shouldGlide, stepX]);
 
   if (!isOpen) return null;
 
@@ -71,8 +99,19 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
   const activeGuideY = topActive ? yForRate(topActive.currentTokPerSec, snapshot.scaleMax) : null;
   const activeGuideColor = topActive ? seriesColorForDriver(topActive.driverKind) : undefined;
   const totalFormatted = formatCompactTokenCount(snapshot.totalTokensInWindow);
+  const midScaleLabel = formatCompactTokenCount(snapshot.scaleMax / 2);
 
-  // Offset overlapping idle badges cleanly along the bottom right so all logos remain visible.
+  // `points` has length `OUTPUT_METER_BUCKET_COUNT + 1`; indices `1..last` span 0..SVG_WIDTH.
+  const maxVisibleIndex = OUTPUT_METER_BUCKET_COUNT;
+  const clampedHoverIndex =
+    hoverBucketIndex === null ? null : Math.max(1, Math.min(maxVisibleIndex, hoverBucketIndex));
+  const hoverSecondsAgo =
+    clampedHoverIndex === null
+      ? null
+      : Math.round(((maxVisibleIndex - clampedHoverIndex) * OUTPUT_METER_BUCKET_MS) / 1_000);
+  const hoverFraction =
+    clampedHoverIndex === null ? null : (clampedHoverIndex - 1) / visibleIntervals;
+
   let idleIndex = 0;
   const badgeOffsets = new Map<ProviderDriverKind, number>();
   for (const item of visibleSeries) {
@@ -84,6 +123,18 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
     }
   }
 
+  const handlePlotPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = plotAreaRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const plotWidth = rect.width - 10;
+    if (plotWidth <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / plotWidth));
+    setHoverBucketIndex(1 + Math.round(ratio * visibleIntervals));
+  };
+
+  const clipId = `agent-output-clip-${svgInstanceId}`;
+  const glowId = `agent-output-glow-${svgInstanceId}`;
+
   return (
     <section
       aria-label={gt`Agent output`}
@@ -91,12 +142,21 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
       className="mx-(--sidebar-row-content-inset) shrink-0 overflow-hidden rounded-xl border border-sidebar-border/80 bg-sidebar-control-surface/85 px-2.5 pt-2 pb-2 shadow-xs/5 backdrop-blur-xs"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-2xs font-medium text-sidebar-foreground/85">
-          {gt`Agent output`}
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-2xs font-medium text-sidebar-foreground/85">
+          <span
+            aria-hidden="true"
+            className={cn(
+              "size-1.5 shrink-0 rounded-full transition-colors",
+              hasLiveOutput ? "animate-pulse bg-info" : "bg-muted-foreground/40",
+            )}
+          />
+          <span className="truncate">{gt`Agent output`}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1">
           <span className="text-2xs text-muted-foreground tabular-nums">
-            {gt`${{ count: totalFormatted }} tok in 60s`}
+            {hoverSecondsAgo !== null && snapshot.peakTokPerSec > 0
+              ? gt`Peak ${{ rate: snapshot.peakTokPerSec }}/s`
+              : gt`${{ count: totalFormatted }} tok in 60s`}
           </span>
           <SharedTooltipTrigger
             render={
@@ -115,14 +175,24 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
         </div>
       </div>
 
-      <div className="relative mt-1.5 flex h-19 w-full items-stretch">
-        <div className="pointer-events-none absolute top-0.5 left-0 z-10 flex flex-col gap-0.5">
+      <div className="relative mt-1.5 flex h-20 w-full items-stretch">
+        <div className="pointer-events-none absolute top-0 left-0 z-20 flex flex-col gap-0.5">
+          {hoverSecondsAgo !== null ? (
+            <span className="mb-0.5 w-fit rounded-sm bg-sidebar/90 px-1 py-0.5 text-3xs leading-none font-medium text-muted-foreground tabular-nums ring-1 ring-inset ring-sidebar-border/70">
+              {hoverSecondsAgo === 0 ? gt`Now` : gt`${{ seconds: hoverSecondsAgo }}s ago`}
+            </span>
+          ) : null}
           {visibleSeries.length === 0 ? (
             <span className="text-2xs text-muted-foreground tabular-nums">{gt`0 tok/s`}</span>
           ) : (
             visibleSeries.map((item) => {
               const color = seriesColorForDriver(item.driverKind);
-              const isLive = item.currentTokPerSec > 0;
+              const displayedRate =
+                clampedHoverIndex !== null
+                  ? Math.round(item.points[clampedHoverIndex] ?? 0)
+                  : item.currentTokPerSec;
+              const isLive = displayedRate > 0;
+              const isThinking = clampedHoverIndex === null && item.activity === "thinking";
               return (
                 <span
                   key={item.driverKind}
@@ -132,89 +202,214 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
                     driverKind={item.driverKind}
                     displayName={driverDisplayName(item.driverKind)}
                     size="compact"
-                    iconClassName={cn("size-3", !isLive && "opacity-75")}
+                    iconClassName={cn("size-3", !isLive && "opacity-70")}
                   />
                   <span
                     className={cn(!isLive && "text-muted-foreground")}
                     style={isLive ? { color } : undefined}
                   >
-                    {gt`${{ rate: item.currentTokPerSec }} tok/s`}
+                    {gt`${{ rate: displayedRate }} tok/s`}
                   </span>
+                  {isThinking ? (
+                    <span className="rounded-sm bg-muted/70 px-1 py-0.5 text-3xs leading-none font-normal text-muted-foreground">
+                      {gt`thinking`}
+                    </span>
+                  ) : null}
                 </span>
               );
             })
           )}
         </div>
 
-        <div className="relative mr-1 min-w-0 flex-1 pr-2.5">
+        <div
+          ref={plotAreaRef}
+          onPointerMove={handlePlotPointerMove}
+          onPointerLeave={() => setHoverBucketIndex(null)}
+          className="relative mr-1 min-w-0 flex-1 cursor-crosshair pr-2.5"
+        >
           <svg
             aria-hidden="true"
             viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
             preserveAspectRatio="none"
             className="size-full overflow-visible"
           >
+            <defs>
+              <clipPath id={clipId}>
+                <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} />
+              </clipPath>
+              <filter id={glowId} x="-10%" y="-25%" width="120%" height="150%">
+                <feGaussianBlur stdDeviation="2.2" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+              {visibleSeries.map((item) => {
+                const color = seriesColorForDriver(item.driverKind);
+                return (
+                  <linearGradient
+                    key={item.driverKind}
+                    id={`agent-output-fill-${svgInstanceId}-${String(item.driverKind)}`}
+                    x1="0"
+                    y1="0"
+                    x2="0"
+                    y2="1"
+                  >
+                    <stop offset="0%" stopColor={color} stopOpacity={0.22} />
+                    <stop offset="85%" stopColor={color} stopOpacity={0.03} />
+                    <stop offset="100%" stopColor={color} stopOpacity={0} />
+                  </linearGradient>
+                );
+              })}
+            </defs>
+
+            {/* Subtle oscilloscope grid lines at 100%, 50%, and 0% */}
+            <line
+              x1={0}
+              y1={PLOT_TOP}
+              x2={SVG_WIDTH}
+              y2={PLOT_TOP}
+              stroke="currentColor"
+              strokeOpacity={0.06}
+              strokeWidth={1}
+              strokeDasharray="2 4"
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={0}
+              y1={PLOT_MID}
+              x2={SVG_WIDTH}
+              y2={PLOT_MID}
+              stroke="currentColor"
+              strokeOpacity={0.07}
+              strokeWidth={1}
+              strokeDasharray="2 4"
+              vectorEffect="non-scaling-stroke"
+            />
             <line
               x1={0}
               y1={PLOT_BOTTOM}
               x2={SVG_WIDTH}
               y2={PLOT_BOTTOM}
               stroke="currentColor"
-              strokeOpacity={0.1}
+              strokeOpacity={0.14}
               strokeWidth={1}
               vectorEffect="non-scaling-stroke"
             />
-            {activeGuideY !== null && activeGuideColor !== undefined ? (
+
+            {activeGuideY !== null && activeGuideColor !== undefined && hoverFraction === null ? (
               <line
                 x1={78}
                 y1={activeGuideY}
                 x2={SVG_WIDTH}
                 y2={activeGuideY}
                 stroke={activeGuideColor}
-                strokeOpacity={0.35}
+                strokeOpacity={0.32}
                 strokeWidth={1}
                 strokeDasharray="3 4"
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
-            {drawOrder.map((item) => {
-              const color = seriesColorForDriver(item.driverKind);
-              const linePath = buildPolylinePath(item.points, snapshot.scaleMax);
-              const isLive = item.currentTokPerSec > 0;
-              return (
-                <path
-                  key={item.driverKind}
-                  d={linePath}
-                  fill="none"
-                  stroke={color}
-                  strokeOpacity={isLive ? 0.95 : 0.65}
-                  strokeWidth={isLive ? 1.85 : 1.35}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
-                />
-              );
-            })}
+
+            <g clipPath={`url(#${clipId})`}>
+              <g ref={plotGroupRef}>
+                {drawOrder.map((item) => {
+                  const color = seriesColorForDriver(item.driverKind);
+                  const { linePath, areaPath } = buildSmoothMeterPaths({
+                    points: item.points,
+                    scaleMax: snapshot.scaleMax,
+                    width: SVG_WIDTH,
+                    plotTop: PLOT_TOP,
+                    plotBottom: PLOT_BOTTOM,
+                  });
+                  const isLive = item.currentTokPerSec > 0;
+                  const hasHistory = item.totalTokensInWindow > 0;
+                  const gradientId = `agent-output-fill-${svgInstanceId}-${String(item.driverKind)}`;
+                  return (
+                    <g key={item.driverKind}>
+                      {hasHistory ? (
+                        <path d={areaPath} fill={`url(#${gradientId})`} stroke="none" />
+                      ) : null}
+                      <path
+                        d={linePath}
+                        fill="none"
+                        stroke={color}
+                        strokeOpacity={isLive ? 0.98 : hasHistory ? 0.72 : 0.45}
+                        strokeWidth={isLive ? 1.9 : 1.3}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        filter={isLive ? `url(#${glowId})` : undefined}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            </g>
           </svg>
+
+          {hoverFraction !== null && clampedHoverIndex !== null ? (
+            <>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1.5 bottom-1.5 z-10 w-px bg-sidebar-foreground/30"
+                style={{ left: `calc((100% - 10px) * ${hoverFraction.toFixed(4)})` }}
+              />
+              {drawOrder.map((item) => {
+                const color = seriesColorForDriver(item.driverKind);
+                const rate = item.points[clampedHoverIndex] ?? 0;
+                const y = yForRate(rate, snapshot.scaleMax);
+                const topPercent = (y / SVG_HEIGHT) * 100;
+                return (
+                  <span
+                    key={`scrub-${item.driverKind}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute z-20 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-sidebar"
+                    style={{
+                      top: `${topPercent}%`,
+                      left: `calc((100% - 10px) * ${hoverFraction.toFixed(4)})`,
+                      backgroundColor: color,
+                    }}
+                  />
+                );
+              })}
+            </>
+          ) : null}
 
           {drawOrder.map((item) => {
             const color = seriesColorForDriver(item.driverKind);
             const y = yForRate(item.currentTokPerSec, snapshot.scaleMax);
             const topPercent = (y / SVG_HEIGHT) * 100;
             const isLive = item.currentTokPerSec > 0;
+            const isThinking = item.activity === "thinking";
             const idleOffset = badgeOffsets.get(item.driverKind) ?? 0;
 
             return (
               <span
                 key={item.driverKind}
                 aria-hidden="true"
-                className="pointer-events-none absolute z-10 flex size-5 -translate-y-1/2 items-center justify-center rounded-full border bg-sidebar/95 transition-[top] duration-300 ease-out"
+                className="pointer-events-none absolute z-10 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-sidebar/95 transition-[top] duration-300 ease-out"
                 style={{
                   top: `${topPercent}%`,
                   right: `${idleOffset * 8}px`,
-                  borderColor: color,
-                  boxShadow: isLive ? `0 0 10px -2px ${color}` : undefined,
+                  boxShadow: isLive
+                    ? isThinking
+                      ? `0 0 8px -2px ${color}`
+                      : `0 0 12px -1px ${color}`
+                    : undefined,
                 }}
               >
+                <span
+                  className={cn(
+                    "pointer-events-none absolute inset-0 rounded-full border",
+                    isThinking && "animate-spin border-dashed",
+                  )}
+                  style={{
+                    borderColor: color,
+                    opacity: isLive ? 0.95 : 0.65,
+                    animationDuration: isThinking ? "6s" : undefined,
+                  }}
+                />
                 <ProviderInstanceIcon
                   driverKind={item.driverKind}
                   displayName={driverDisplayName(item.driverKind)}
@@ -226,8 +421,9 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
           })}
         </div>
 
-        <div className="flex w-6 shrink-0 flex-col justify-between py-2 text-right text-3xs leading-none text-muted-foreground/55 tabular-nums">
+        <div className="flex w-7 shrink-0 flex-col justify-between py-2 text-right text-3xs leading-none text-muted-foreground/55 tabular-nums">
           <span>{formatCompactTokenCount(snapshot.scaleMax)}</span>
+          <span>{midScaleLabel}</span>
           <span>{"0"}</span>
         </div>
       </div>
