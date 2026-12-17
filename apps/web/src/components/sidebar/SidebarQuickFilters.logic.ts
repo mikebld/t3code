@@ -1,0 +1,68 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
+import type { EnvironmentId } from "@t3tools/contracts";
+
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+
+export interface SidebarQuickFilterState {
+  readonly needsYou: boolean;
+  readonly hasPr: boolean;
+  readonly environmentId: EnvironmentId | null;
+}
+
+export const EMPTY_SIDEBAR_QUICK_FILTERS: SidebarQuickFilterState = {
+  needsYou: false,
+  hasPr: false,
+  environmentId: null,
+};
+
+export function hasActiveSidebarQuickFilters(filter: SidebarQuickFilterState): boolean {
+  return filter.needsYou || filter.hasPr || filter.environmentId !== null;
+}
+
+export function threadNeedsAttention(thread: EnvironmentThreadShell): boolean {
+  if (thread.archivedAt != null || thread.deletedAt != null) return false;
+  if (thread.hasPendingApprovals || thread.hasPendingUserInput) return true;
+  return hasUnseenCompletion(thread);
+}
+
+export function threadHasOpenPullRequest(thread: EnvironmentThreadShell): boolean {
+  if (thread.archivedAt != null || thread.deletedAt != null) return false;
+  const visible = visibleThreadPullRequests(thread.pullRequests);
+  return visible.some(
+    (link) => link.snapshot?.state === undefined || link.snapshot.state === "open",
+  );
+}
+
+export function applySidebarQuickFilters(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  filter: SidebarQuickFilterState,
+): ReadonlyArray<EnvironmentThreadShell> {
+  if (!hasActiveSidebarQuickFilters(filter)) return threads;
+  return threads.filter((thread) => {
+    if (filter.environmentId !== null && thread.environmentId !== filter.environmentId) {
+      return false;
+    }
+    if (filter.needsYou && !threadNeedsAttention(thread)) {
+      return false;
+    }
+    if (filter.hasPr && !threadHasOpenPullRequest(thread)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/** Shorten machine labels like "Mihai's MBP" -> "MBP" or "yg-ai-workstation" -> "workstation" for compact filter chips. */
+export function compactMachineChipLabel(label: string): string {
+  const trimmed = label.trim();
+  if (trimmed.length <= 12) return trimmed;
+  const possessiveMatch = /^[^']+'s\s+(.+)$/i.exec(trimmed);
+  if (possessiveMatch?.[1]) return possessiveMatch[1].trim();
+  const hyphenParts = trimmed.split("-").filter(Boolean);
+  if (hyphenParts.length >= 2) {
+    const tail = hyphenParts[hyphenParts.length - 1]!;
+    if (tail.length >= 4 && tail.length <= 14) return tail;
+  }
+  return `${trimmed.slice(0, 11).trimEnd()}…`;
+}

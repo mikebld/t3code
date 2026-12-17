@@ -29,6 +29,7 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+import { SidebarAgentChimesButton } from "./SidebarAgentChimesButton";
 import { SidebarAgentOutputMeter, SidebarAgentOutputToggleItem } from "./SidebarAgentOutputMeter";
 import { SidebarMachineVitalsButton } from "./SidebarMachineVitalsButton";
 import { SidebarProviderLimits } from "./SidebarProviderLimits";
@@ -266,6 +267,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
           <SidebarAgentOutputToggleItem />
           <SidebarMachineVitalsButton />
+          <SidebarAgentChimesButton />
         </>
       )}
       <SidebarThreadUndoNotice />

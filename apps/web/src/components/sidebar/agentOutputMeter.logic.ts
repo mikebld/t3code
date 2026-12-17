@@ -3,6 +3,9 @@ import type {
   ProviderDriverKind,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m } from "../../i18n/messages";
 
 export const OUTPUT_METER_WINDOW_MS = 60_000;
 export const OUTPUT_METER_BUCKET_MS = 500;
@@ -28,6 +31,7 @@ export interface OutputMeterThreadMeta {
   readonly title: string;
   readonly driverKind: ProviderDriverKind;
   readonly contextWindow: ThreadContextWindowUsage | null;
+  readonly currentActivity?: string | null;
 }
 
 export interface LiveThreadMeterMetrics {
@@ -39,6 +43,7 @@ export interface LiveThreadMeterMetrics {
   readonly totalTokensInWindow: number;
   readonly activity: OutputMeterActivity;
   readonly contextWindow: ThreadContextWindowUsage | null;
+  readonly currentActivity: string | null;
 }
 
 export interface OutputMeterSampleState {
@@ -411,6 +416,7 @@ export function buildOutputMeterSnapshot(
       totalTokensInWindow: Math.round(threadTotal),
       activity,
       contextWindow: meta.contextWindow,
+      currentActivity: meta.currentActivity ?? null,
     };
     threadMetricsByKey.set(threadKey, metric);
 
@@ -670,4 +676,77 @@ export function extractProjectionContextWindow(
     maxTokens: Math.round(latestMax),
     usedPercentage: Math.min(100, Math.round((latestUsed / latestMax) * 100)),
   };
+}
+
+function shortBasename(path: string): string {
+  const normalized = path.trim().replace(/[\\/]+$/, "");
+  const segments = normalized.split(/[\\/]/).filter(Boolean);
+  return segments[segments.length - 1] ?? normalized;
+}
+
+function compactLine(text: string, maxLength = 42): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= maxLength) return collapsed;
+  return `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+/**
+ * Extracts a concise label describing the latest tool call or streaming phase on a live thread.
+ */
+export function extractProjectionCurrentActivity(
+  projection: Pick<OrchestrationV2ThreadProjection, "turnItems">,
+): string | null {
+  const items = projection.turnItems;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (!item) continue;
+    switch (item.type) {
+      case "user_message":
+        // Stop before crossing into a previous turn.
+        return null;
+      case "command_execution": {
+        const cmd = compactLine(item.input, 36);
+        return cmd ? m(msg`Running ${{ cmd }}`) : m(msg`Running command`);
+      }
+      case "file_change": {
+        const name = shortBasename(item.fileName);
+        return name ? m(msg`Editing ${{ name }}`) : m(msg`Editing file`);
+      }
+      case "file_search": {
+        const pattern = item.pattern ? compactLine(item.pattern, 28) : "";
+        return pattern ? m(msg`Searching ${{ pattern }}`) : m(msg`Searching files`);
+      }
+      case "web_search": {
+        const query = item.patterns?.[0] ? compactLine(item.patterns[0], 28) : "";
+        return query ? m(msg`Web: ${{ query }}`) : m(msg`Searching web`);
+      }
+      case "dynamic_tool": {
+        const name = item.toolName?.trim();
+        if (item.viewedImagePath) {
+          return m(msg`Viewing ${{ name: shortBasename(item.viewedImagePath) }}`);
+        }
+        return name ? m(msg`Tool: ${{ name: compactLine(name, 30) }}`) : m(msg`Running tool`);
+      }
+      case "subagent": {
+        const summary = item.progress?.trim() || item.prompt.trim();
+        const short = compactLine(summary, 32);
+        return short ? m(msg`Agent: ${{ summary: short }}`) : m(msg`Running subagent`);
+      }
+      case "proposed_plan":
+        return item.streaming ? m(msg`Drafting plan`) : m(msg`Plan ready`);
+      case "reasoning":
+        if (item.streaming) return m(msg`Thinking`);
+        break;
+      case "assistant_message":
+        if (item.streaming) return m(msg`Writing response`);
+        break;
+      case "approval_request":
+        return m(msg`Waiting for approval`);
+      case "user_input_request":
+        return m(msg`Waiting for answer`);
+      default:
+        break;
+    }
+  }
+  return null;
 }

@@ -14,6 +14,7 @@ import {
   createOutputMeterState,
   createThreadOutputAccumulator,
   extractProjectionContextWindow,
+  extractProjectionCurrentActivity,
   extractProjectionOutputTotals,
   formatCompactTokenCount,
   OUTPUT_METER_BUCKET_COUNT,
@@ -218,5 +219,37 @@ describe("agentOutputMeter.logic", () => {
       "thread" | "providerThreads" | "providerTurns"
     >);
     expect(ctx).toEqual({ usedTokens: 160_000, maxTokens: 200_000, usedPercentage: 80 });
+  });
+
+  it("extracts the latest active tool or phase without crossing into older turns", () => {
+    const asProjection = (turnItems: unknown[]) =>
+      ({ turnItems }) as Pick<OrchestrationV2ThreadProjection, "turnItems">;
+
+    expect(
+      extractProjectionCurrentActivity(
+        asProjection([
+          { type: "user_message", text: "Fix build" },
+          { type: "command_execution", input: "vp test run --project unit" },
+        ]),
+      ),
+    ).toBe("Running vp test run --project unit");
+
+    expect(
+      extractProjectionCurrentActivity(
+        asProjection([
+          { type: "user_message", text: "Edit file" },
+          { type: "file_change", fileName: "/Users/Mihai/Documents/t3code/apps/web/Sidebar.tsx" },
+        ]),
+      ),
+    ).toBe("Editing Sidebar.tsx");
+
+    expect(
+      extractProjectionCurrentActivity(
+        asProjection([
+          { type: "command_execution", input: "old command" },
+          { type: "user_message", text: "New turn" },
+        ]),
+      ),
+    ).toBeNull();
   });
 });

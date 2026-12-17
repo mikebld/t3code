@@ -63,6 +63,7 @@ import {
   resolveSplitShortcut,
 } from "../splitThreadStore.logic";
 import { useProject, useProjects, useQuietThreadShell } from "../state/entities";
+import { SplitBroadcastBar } from "./SplitBroadcastBar";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import {
@@ -460,6 +461,11 @@ export function SplitThreadWorkspace({
   const [resizingDivider, setResizingDivider] = useState<number | null>(null);
 
   const primaryServerRef = primaryTarget.kind === "server" ? primaryTarget.threadRef : null;
+  const primaryShell = useQuietThreadShell(primaryServerRef);
+  const primaryProjectRef =
+    primaryServerRef !== null && primaryShell?.projectId
+      ? scopeProjectRef(primaryServerRef.environmentId, primaryShell.projectId)
+      : null;
   const activeDraftSplit =
     primaryTarget.kind === "draft" &&
     pendingDraftSplit !== null &&
@@ -848,6 +854,19 @@ export function SplitThreadWorkspace({
           onClosePane={handleClosePane}
         />
       ))}
+
+      {!background &&
+      !isDraftSplit &&
+      activeServerSplit !== null &&
+      primaryServerRef !== null &&
+      activeServerSplit.group.threads.length >= 2 ? (
+        <SplitBroadcastBar
+          panes={activeServerSplit.group.threads}
+          primaryRef={primaryServerRef}
+          primaryProjectRef={primaryProjectRef}
+          onNewThreadInSplit={handleNewThreadInSplit}
+        />
+      ) : null}
 
       {overlayPreview !== null ? (
         <SplitDropOverlay preview={overlayPreview} ratios={ratios} />

@@ -19,6 +19,8 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   Columns2Icon,
+  MessageCircleQuestionIcon,
+  SendHorizontalIcon,
   ShieldAlertIcon,
 } from "lucide-react";
 import {
@@ -136,38 +138,56 @@ function resolveSubagentModelInfo(
 function LiveModelMeta({
   info,
   contextWindow,
+  currentActivity,
 }: {
   readonly info: ResolvedLiveModelInfo;
   readonly contextWindow: ThreadContextWindowUsage | null;
+  readonly currentActivity?: string | null;
 }) {
-  if (info.providerEntry === null && info.label === null && contextWindow === null) return null;
+  if (
+    info.providerEntry === null &&
+    info.label === null &&
+    contextWindow === null &&
+    !currentActivity
+  ) {
+    return null;
+  }
   const showContextBadge = contextWindow !== null && contextWindow.usedPercentage >= 65;
   return (
-    <span className="flex min-w-0 items-center gap-1 text-3xs leading-tight text-muted-foreground/80">
-      {info.providerEntry ? (
-        <ProviderInstanceIcon
-          driverKind={info.providerEntry.driverKind}
-          displayName={info.providerEntry.displayName}
-          accentColor={info.providerEntry.accentColor}
-          acpRegistryAgentId={info.providerEntry.acpRegistryAgentId}
-          acpRegistryIconUrl={info.providerEntry.acpRegistryIconUrl}
-          size="compact"
-          iconClassName="size-2.5 opacity-80"
-        />
+    <span className="flex min-w-0 flex-col gap-0.5">
+      {info.providerEntry !== null || info.label !== null || showContextBadge ? (
+        <span className="flex min-w-0 items-center gap-1 text-3xs leading-tight text-muted-foreground/80">
+          {info.providerEntry ? (
+            <ProviderInstanceIcon
+              driverKind={info.providerEntry.driverKind}
+              displayName={info.providerEntry.displayName}
+              accentColor={info.providerEntry.accentColor}
+              acpRegistryAgentId={info.providerEntry.acpRegistryAgentId}
+              acpRegistryIconUrl={info.providerEntry.acpRegistryIconUrl}
+              size="compact"
+              iconClassName="size-2.5 opacity-80"
+            />
+          ) : null}
+          {info.label ? <span className="min-w-0 truncate">{info.label}</span> : null}
+          {showContextBadge ? (
+            <span
+              className={cn(
+                "shrink-0 tabular-nums",
+                contextWindow.usedPercentage >= 90
+                  ? "font-medium text-error-foreground"
+                  : contextWindow.usedPercentage >= 75
+                    ? "font-medium text-warning-foreground"
+                    : "text-muted-foreground/75",
+              )}
+            >
+              {`${contextWindow.usedPercentage}%`}
+            </span>
+          ) : null}
+        </span>
       ) : null}
-      {info.label ? <span className="min-w-0 truncate">{info.label}</span> : null}
-      {showContextBadge ? (
-        <span
-          className={cn(
-            "shrink-0 tabular-nums",
-            contextWindow.usedPercentage >= 90
-              ? "font-medium text-error-foreground"
-              : contextWindow.usedPercentage >= 75
-                ? "font-medium text-warning-foreground"
-                : "text-muted-foreground/75",
-          )}
-        >
-          {`${contextWindow.usedPercentage}%`}
+      {currentActivity ? (
+        <span className="min-w-0 truncate font-mono text-3xs leading-tight text-muted-foreground/70">
+          {currentActivity}
         </span>
       ) : null}
     </span>
@@ -276,6 +296,218 @@ const InlineLiveApprovalTray = memo(function InlineLiveApprovalTray({
               {gt`Open thread to restart or respond.`}
             </p>
           )}
+          {error !== null ? (
+            <p role="alert" className="mt-1 text-3xs text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const InlineLiveUserInputTray = memo(function InlineLiveUserInputTray({
+  threadRef,
+  nested = false,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly nested?: boolean;
+}) {
+  const gt = useGT();
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const canRespond = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [draftAnswers, setDraftAnswers] = useState<Record<string, string | string[]>>({});
+  const [customText, setCustomText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const first = pending?.userInputs[0] ?? null;
+  if (first === null) return null;
+
+  const isResumable = first.responseCapability !== "not_resumable";
+  const clampedIndex = Math.min(questionIndex, Math.max(0, first.questions.length - 1));
+  const question = first.questions[clampedIndex] ?? null;
+  if (question === null) return null;
+
+  const isLastQuestion = clampedIndex >= first.questions.length - 1;
+  const isMulti = question.multiSelect === true;
+  const currentMultiValues = Array.isArray(draftAnswers[question.id])
+    ? (draftAnswers[question.id] as string[])
+    : [];
+
+  const submitAnswers = async (finalAnswers: Record<string, unknown>) => {
+    if (!canRespond || submitting || !isResumable) return;
+    setSubmitting(true);
+    setError(null);
+    const result = await respond({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        requestId: first.requestId,
+        answers: finalAnswers,
+      },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(failure instanceof Error ? failure.message : gt`Failed to submit answer.`);
+    }
+    setSubmitting(false);
+  };
+
+  const handleOptionClick = (optionValue: string) => {
+    if (!canRespond || submitting || !isResumable) return;
+    if (isMulti) {
+      const exists = currentMultiValues.includes(optionValue);
+      const next = exists
+        ? currentMultiValues.filter((entry) => entry !== optionValue)
+        : [...currentMultiValues, optionValue];
+      setDraftAnswers((prev) => ({ ...prev, [question.id]: next }));
+      return;
+    }
+    const nextAnswers = { ...draftAnswers, [question.id]: optionValue };
+    setDraftAnswers(nextAnswers);
+    if (isLastQuestion) {
+      void submitAnswers(nextAnswers);
+    } else {
+      setQuestionIndex(clampedIndex + 1);
+      setCustomText("");
+    }
+  };
+
+  const handleSubmitStep = () => {
+    if (!canRespond || submitting || !isResumable) return;
+    const trimmed = customText.trim();
+    const answerValue =
+      isMulti && currentMultiValues.length > 0
+        ? currentMultiValues
+        : trimmed.length > 0
+          ? trimmed
+          : draftAnswers[question.id];
+    if (
+      answerValue === undefined ||
+      (Array.isArray(answerValue) && answerValue.length === 0) ||
+      (typeof answerValue === "string" && answerValue.trim().length === 0)
+    ) {
+      return;
+    }
+    const nextAnswers = { ...draftAnswers, [question.id]: answerValue };
+    setDraftAnswers(nextAnswers);
+    if (isLastQuestion) {
+      void submitAnswers(nextAnswers);
+    } else {
+      setQuestionIndex(clampedIndex + 1);
+      setCustomText("");
+    }
+  };
+
+  const showCustomInput = question.options.length === 0 || question.allowCustomAnswer !== false;
+
+  return (
+    <div
+      data-sidebar-live-inline-input
+      className={cn(
+        "border-t border-primary/25 bg-primary/8 py-1.5 pr-2.5 text-3xs",
+        nested ? "pl-6" : "pl-2.5",
+      )}
+    >
+      <div className="flex items-start gap-1.5">
+        <MessageCircleQuestionIcon
+          aria-hidden="true"
+          className="mt-0.5 size-3 shrink-0 text-primary"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-1.5">
+            <span className="line-clamp-2 text-2xs leading-snug text-sidebar-foreground/90">
+              {question.question}
+            </span>
+            {first.questions.length > 1 ? (
+              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                {`${clampedIndex + 1}/${first.questions.length}`}
+              </span>
+            ) : null}
+          </div>
+
+          {isResumable ? (
+            <div className="mt-1.5 flex flex-col gap-1.5">
+              {question.options.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {question.options.slice(0, 5).map((option) => {
+                    const value = option.value ?? option.label;
+                    const selected = isMulti
+                      ? currentMultiValues.includes(value)
+                      : draftAnswers[question.id] === value;
+                    return (
+                      <SharedTooltipTrigger
+                        key={value}
+                        render={
+                          <button
+                            type="button"
+                            disabled={!canRespond || submitting}
+                            onClick={() => handleOptionClick(value)}
+                            className={cn(
+                              "max-w-full cursor-pointer truncate rounded-md border px-1.5 py-0.5 text-3xs font-medium transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset disabled:opacity-50",
+                              selected
+                                ? "border-primary/60 bg-primary/20 text-primary"
+                                : "border-border/70 bg-background/60 text-foreground/90 hover:border-primary/45 hover:bg-primary/12",
+                            )}
+                          />
+                        }
+                        label={option.description || option.label}
+                        side="top"
+                      >
+                        {option.label}
+                      </SharedTooltipTrigger>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {isMulti && currentMultiValues.length > 0 ? (
+                <button
+                  type="button"
+                  disabled={!canRespond || submitting}
+                  onClick={handleSubmitStep}
+                  className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-3xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+                >
+                  <SendHorizontalIcon className="size-2.5" />
+                  <span>{isLastQuestion ? gt`Send answer` : gt`Next`}</span>
+                </button>
+              ) : null}
+
+              {showCustomInput && question.options.length === 0 ? (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    handleSubmitStep();
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    type="text"
+                    value={customText}
+                    onChange={(event) => setCustomText(event.target.value)}
+                    disabled={!canRespond || submitting}
+                    placeholder={gt`Type a quick reply...`}
+                    className="h-6 min-w-0 flex-1 rounded-md border border-border/70 bg-background/70 px-1.5 text-2xs text-foreground placeholder:text-muted-foreground/70 outline-hidden focus-visible:border-primary/60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!canRespond || submitting || customText.trim().length === 0}
+                    aria-label={gt`Send answer`}
+                    className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    <SendHorizontalIcon className="size-3" />
+                  </button>
+                </form>
+              ) : null}
+            </div>
+          ) : (
+            <p className="mt-1 text-3xs text-muted-foreground">{gt`Open thread to answer.`}</p>
+          )}
+
           {error !== null ? (
             <p role="alert" className="mt-1 text-3xs text-destructive">
               {error}
@@ -592,7 +824,13 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="min-w-0 truncate leading-tight">{title}</span>
-              <LiveModelMeta info={modelInfo} contextWindow={metrics?.contextWindow ?? null} />
+              <LiveModelMeta
+                info={modelInfo}
+                contextWindow={metrics?.contextWindow ?? null}
+                currentActivity={
+                  sub.priority === "working" ? (metrics?.currentActivity ?? null) : null
+                }
+              />
             </span>
           </SharedTooltipTrigger>
 
@@ -630,6 +868,11 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
         </div>
         {sub.thread !== null && sub.thread.hasPendingApprovals ? (
           <InlineLiveApprovalTray threadRef={ref} nested={nested} />
+        ) : null}
+        {sub.thread !== null &&
+        !sub.thread.hasPendingApprovals &&
+        sub.thread.hasPendingUserInput ? (
+          <InlineLiveUserInputTray threadRef={ref} nested={nested} />
         ) : null}
       </div>
     );
@@ -973,6 +1216,11 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                       <LiveModelMeta
                         info={modelInfo}
                         contextWindow={metrics?.contextWindow ?? null}
+                        currentActivity={
+                          group.parentPriority === "working"
+                            ? (metrics?.currentActivity ?? null)
+                            : null
+                        }
                       />
                     </span>
                   </SharedTooltipTrigger>
@@ -1050,6 +1298,9 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
 
                 {group.parent.hasPendingApprovals ? (
                   <InlineLiveApprovalTray threadRef={ref} />
+                ) : null}
+                {!group.parent.hasPendingApprovals && group.parent.hasPendingUserInput ? (
+                  <InlineLiveUserInputTray threadRef={ref} />
                 ) : null}
 
                 {hasSubagents && !isSubagentsCollapsed ? (

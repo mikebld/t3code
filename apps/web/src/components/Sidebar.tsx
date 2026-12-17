@@ -21,6 +21,14 @@ import {
   resolveSplitActionOnAltClick,
 } from "../splitThreadStore.logic";
 import { SidebarLiveAgentsStrip } from "./sidebar/SidebarLiveAgentsStrip";
+import { SidebarPrWatchStrip } from "./sidebar/SidebarPrWatchStrip";
+import { SidebarQuickFilters } from "./sidebar/SidebarQuickFilters";
+import {
+  applySidebarQuickFilters,
+  EMPTY_SIDEBAR_QUICK_FILTERS,
+  hasActiveSidebarQuickFilters,
+  type SidebarQuickFilterState,
+} from "./sidebar/SidebarQuickFilters.logic";
 import {
   isSplitCardDragId,
   SidebarSplitPairsBlock,
@@ -1461,6 +1469,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const [quickFilter, setQuickFilter] = useState<SidebarQuickFilterState>(
+    EMPTY_SIDEBAR_QUICK_FILTERS,
+  );
+  const filteredListedThreads = applySidebarQuickFilters(listedThreads, quickFilter);
+  const quickFiltersActive = hasActiveSidebarQuickFilters(quickFilter);
+
   const {
     pinnedThreads,
     draggableThreadKeys,
@@ -1502,7 +1516,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: filteredListedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -1513,7 +1527,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      !quickFiltersActive && (scopedProjectGroups.length > 0 || (group.pinned && !group.archived)),
   });
 
   const { groups: splitGroups } = useSplitThreadState();
@@ -3992,15 +4006,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearSearch={clearThreadSearch}
             />
             {!isSearchingThreads ? (
-              <SidebarLiveAgentsStrip
-                threads={threads}
-                routeThreadKey={routeThreadKey}
-                projectByKey={projectByKey}
-                providerEntriesByEnvironment={providerEntriesByEnvironment}
-                scrollAnchorRef={sidebarContentRef}
-                onOpenThread={navigateToThread}
-                onAltClickThread={handleAltClickSplitStable}
-              />
+              <>
+                <SidebarQuickFilters
+                  threads={listedThreads}
+                  filter={quickFilter}
+                  onChange={setQuickFilter}
+                />
+                <SidebarLiveAgentsStrip
+                  threads={threads}
+                  routeThreadKey={routeThreadKey}
+                  projectByKey={projectByKey}
+                  providerEntriesByEnvironment={providerEntriesByEnvironment}
+                  scrollAnchorRef={sidebarContentRef}
+                  onOpenThread={navigateToThread}
+                  onAltClickThread={handleAltClickSplitStable}
+                />
+                <SidebarPrWatchStrip
+                  threads={threads}
+                  routeThreadKey={routeThreadKey}
+                  projectByKey={projectByKey}
+                  onOpenThread={navigateToThread}
+                />
+              </>
             ) : null}
           </SidebarGroup>
         }

@@ -18,6 +18,7 @@ import {
   createOutputMeterState,
   createThreadOutputAccumulator,
   extractProjectionContextWindow,
+  extractProjectionCurrentActivity,
   extractProjectionOutputTotals,
   OUTPUT_METER_BUCKET_MS,
   OUTPUT_METER_WINDOW_MS,
@@ -241,6 +242,7 @@ function watchThread(thread: EnvironmentThreadShell): void {
     const projection = result.value.data.value;
     const sample = extractProjectionOutputTotals(projection);
     const contextWindow = extractProjectionContextWindow(projection);
+    const currentActivity = extractProjectionCurrentActivity(projection);
     const activeInstanceId = projection.thread.modelSelection.instanceId ?? entry.instanceId;
     const driverKind = inferDriverKind(entry.environmentId, activeInstanceId);
     const meta = {
@@ -249,6 +251,7 @@ function watchThread(thread: EnvironmentThreadShell): void {
       title: projection.thread.title.trim() || entry.title,
       driverKind,
       contextWindow,
+      currentActivity,
     };
 
     const delta = reconcileThreadOutputSample(entry.accumulator, sample);
@@ -257,6 +260,7 @@ function watchThread(thread: EnvironmentThreadShell): void {
       const contextChanged =
         prevMeta?.contextWindow?.usedPercentage !== contextWindow?.usedPercentage ||
         prevMeta?.contextWindow?.usedTokens !== contextWindow?.usedTokens ||
+        prevMeta?.currentActivity !== currentActivity ||
         prevMeta?.title !== meta.title ||
         prevMeta?.driverKind !== meta.driverKind;
       upsertThreadMeterMeta(sampleState, meta);
