@@ -1,8 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
-import type { EnvironmentId } from "@t3tools/contracts";
-
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
+import { isDelegatedAppThread, type EnvironmentId } from "@t3tools/contracts";
 
 export interface SidebarQuickFilterState {
   readonly needsYou: boolean;
@@ -20,14 +20,28 @@ export function hasActiveSidebarQuickFilters(filter: SidebarQuickFilterState): b
   return filter.needsYou || filter.hasPr || filter.environmentId !== null;
 }
 
-export function threadNeedsAttention(thread: EnvironmentThreadShell): boolean {
+export function threadNeedsAttention(
+  thread: EnvironmentThreadShell,
+  nowIso: string = new Date().toISOString(),
+): boolean {
   if (thread.archivedAt != null || thread.deletedAt != null) return false;
+  if (thread.settledOverride === "settled") return false;
+  if (effectiveSnoozed(thread, { now: nowIso })) return false;
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return true;
+  if (
+    isDelegatedAppThread({
+      lineage: thread.lineage,
+      delegatedFrom: thread.delegatedFrom ?? undefined,
+    })
+  ) {
+    return false;
+  }
   return hasUnseenCompletion(thread);
 }
 
 export function threadHasOpenPullRequest(thread: EnvironmentThreadShell): boolean {
   if (thread.archivedAt != null || thread.deletedAt != null) return false;
+  if (thread.settledOverride === "settled") return false;
   const visible = visibleThreadPullRequests(thread.pullRequests);
   return visible.some(
     (link) => link.snapshot?.state === undefined || link.snapshot.state === "open",
@@ -37,13 +51,14 @@ export function threadHasOpenPullRequest(thread: EnvironmentThreadShell): boolea
 export function applySidebarQuickFilters(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   filter: SidebarQuickFilterState,
+  nowIso: string = new Date().toISOString(),
 ): ReadonlyArray<EnvironmentThreadShell> {
   if (!hasActiveSidebarQuickFilters(filter)) return threads;
   return threads.filter((thread) => {
     if (filter.environmentId !== null && thread.environmentId !== filter.environmentId) {
       return false;
     }
-    if (filter.needsYou && !threadNeedsAttention(thread)) {
+    if (filter.needsYou && !threadNeedsAttention(thread, nowIso)) {
       return false;
     }
     if (filter.hasPr && !threadHasOpenPullRequest(thread)) {
@@ -56,9 +71,12 @@ export function applySidebarQuickFilters(
 /** Shorten machine labels like "Mihai's MBP" -> "MBP" or "yg-ai-workstation" -> "workstation" for compact filter chips. */
 export function compactMachineChipLabel(label: string): string {
   const trimmed = label.trim();
-  if (trimmed.length <= 12) return trimmed;
   const possessiveMatch = /^[^']+'s\s+(.+)$/i.exec(trimmed);
-  if (possessiveMatch?.[1]) return possessiveMatch[1].trim();
+  if (possessiveMatch?.[1]) {
+    const owned = possessiveMatch[1].trim();
+    if (owned.length > 0) return owned.length <= 14 ? owned : `${owned.slice(0, 13).trimEnd()}…`;
+  }
+  if (trimmed.length <= 12) return trimmed;
   const hyphenParts = trimmed.split("-").filter(Boolean);
   if (hyphenParts.length >= 2) {
     const tail = hyphenParts[hyphenParts.length - 1]!;

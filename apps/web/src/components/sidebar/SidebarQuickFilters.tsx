@@ -3,7 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { BellDotIcon, XIcon } from "lucide-react";
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { cn } from "../../lib/utils";
@@ -30,6 +30,7 @@ export const SidebarQuickFilters = memo(function SidebarQuickFilters({
   readonly onChange: (next: SidebarQuickFilterState) => void;
 }) {
   const gt = useGT();
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const machineById = useAtomValue(environmentSummaries.machineByIdAtom);
@@ -53,9 +54,27 @@ export const SidebarQuickFilters = memo(function SidebarQuickFilters({
   const showMachines = connectedMachines.length > 1;
   const showNeedsYou = needsYouCount > 0 || filter.needsYou;
   const showPr = openPrCount > 0 || filter.hasPr;
+  const showStrip = showMachines || showNeedsYou || showPr;
   const active = hasActiveSidebarQuickFilters(filter);
 
-  if (!showMachines && !showNeedsYou && !showPr) return null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- converts vertical wheel gestures over the horizontal chip strip into left/right scrolling
+  useEffect(() => {
+    if (!showStrip) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const onWheel = (event: WheelEvent) => {
+      if (container.scrollWidth <= container.clientWidth) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      event.preventDefault();
+      container.scrollLeft += event.deltaY;
+    };
+    container.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      container.removeEventListener("wheel", onWheel);
+    };
+  }, [showStrip]);
+
+  if (!showStrip) return null;
 
   const toggleEnvironment = (environmentId: EnvironmentId) => {
     onChange({
@@ -69,6 +88,7 @@ export const SidebarQuickFilters = memo(function SidebarQuickFilters({
 
   return (
     <div
+      ref={scrollContainerRef}
       data-sidebar-quick-filters
       className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >

@@ -28,6 +28,9 @@ function makeThread(
     pullRequests: [],
     latestTurn: null,
     lastVisitedAt: undefined,
+    settledOverride: null,
+    delegatedFrom: null,
+    lineage: { relationshipToParent: null },
     ...overrides,
   } as unknown as EnvironmentThreadShell;
 }
@@ -70,8 +73,44 @@ describe("SidebarQuickFilters.logic", () => {
     ).toEqual([ThreadId.make("b")]);
   });
 
-  it("compacts long machine labels cleanly", () => {
-    expect(compactMachineChipLabel("Mihai's MBP")).toBe("Mihai's MBP");
+  it("excludes settled, snoozed, and delegated threads from needsYou", () => {
+    const now = "2026-12-17T12:00:00.000Z";
+    const unseenRun = {
+      status: "completed",
+      completedAt: "2026-12-17T11:30:00.000Z",
+    } as EnvironmentThreadShell["latestRun"];
+    const settled = makeThread("settled", ENV_MBP, {
+      settledOverride: "settled",
+      latestRun: unseenRun,
+      lastVisitedAt: "2026-12-17T10:00:00.000Z",
+    });
+    const snoozed = makeThread("snoozed", ENV_MBP, {
+      snoozedUntil: "2026-12-17T18:00:00.000Z",
+      latestRun: unseenRun,
+      lastVisitedAt: "2026-12-17T10:00:00.000Z",
+    });
+    const delegated = makeThread("delegated", ENV_MBP, {
+      lineage: { relationshipToParent: "subagent" } as EnvironmentThreadShell["lineage"],
+      latestRun: unseenRun,
+      lastVisitedAt: "2026-12-17T10:00:00.000Z",
+    });
+    const active = makeThread("active", ENV_MBP, {
+      settledOverride: null,
+      latestRun: unseenRun,
+      lastVisitedAt: "2026-12-17T10:00:00.000Z",
+    });
+
+    expect(
+      applySidebarQuickFilters(
+        [settled, snoozed, delegated, active],
+        { ...EMPTY_SIDEBAR_QUICK_FILTERS, needsYou: true },
+        now,
+      ).map((t) => t.id),
+    ).toEqual([ThreadId.make("active")]);
+  });
+
+  it("compacts long and possessive machine labels cleanly", () => {
+    expect(compactMachineChipLabel("Mihai's MBP")).toBe("MBP");
     expect(compactMachineChipLabel("Mihai's MacBook Pro")).toBe("MacBook Pro");
     expect(compactMachineChipLabel("yg-ai-workstation")).toBe("workstation");
   });

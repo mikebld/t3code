@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { isDelegatedAppThread } from "@t3tools/contracts";
 
@@ -366,10 +367,13 @@ const ATTENTION_RANK: Record<AttentionQueueKind, number> = {
 
 export function selectAttentionQueue(
   threads: ReadonlyArray<EnvironmentThreadShell>,
+  nowIso: string = new Date().toISOString(),
 ): readonly AttentionQueueEntry[] {
   const entries: Array<AttentionQueueEntry & { readonly updatedAt: string }> = [];
   for (const thread of threads) {
     if (thread.archivedAt != null || thread.deletedAt != null) continue;
+    if (thread.settledOverride === "settled") continue;
+    if (effectiveSnoozed(thread, { now: nowIso })) continue;
     const priority = classifyLiveAgentPriority(thread);
     let kind: AttentionQueueKind | null = null;
     if (priority === "approval") {

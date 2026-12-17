@@ -244,9 +244,17 @@ describe("SidebarLiveAgentsStrip.logic", () => {
     });
     const input = mockThread("input-1", { hasPendingUserInput: true });
     const approval = mockThread("approval-1", { hasPendingApprovals: true });
+    const settledUnseen = mockThread("settled-1", {
+      settledOverride: "settled",
+      lastVisitedAt: "2026-12-09T09:00:00.000Z",
+      latestRun: {
+        status: "completed",
+        completedAt: "2026-12-09T10:30:00.000Z",
+      } as EnvironmentThreadShell["latestRun"],
+    });
     const idle = mockThread("idle-1");
 
-    const queue = selectAttentionQueue([idle, unseen, input, approval]);
+    const queue = selectAttentionQueue([idle, settledUnseen, unseen, input, approval]);
     expect(queue.map((entry) => [entry.thread.id, entry.kind])).toEqual([
       ["approval-1", "approval"],
       ["input-1", "input"],
