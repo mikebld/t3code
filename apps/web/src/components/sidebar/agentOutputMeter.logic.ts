@@ -31,6 +31,65 @@ export interface OutputMeterSnapshot {
   readonly series: readonly OutputMeterSeriesSnapshot[];
 }
 
+export interface ProjectionOutputTotals {
+  /** Live token estimate from streamed text (assistant messages, reasoning, plans, tool inputs/edits). */
+  readonly estimatedTokens: number;
+  /** Exact cumulative output + reasoning tokens reported by provider turns. */
+  readonly reportedTokens: number;
+}
+
+export interface ThreadOutputAccumulator {
+  lastEstimated: number | null;
+  lastReported: number | null;
+  /** Live estimated tokens emitted since the last provider usage report, so exact usage reconciles without double-counting. */
+  unreconciledEstimated: number;
+}
+
+export function createThreadOutputAccumulator(): ThreadOutputAccumulator {
+  return {
+    lastEstimated: null,
+    lastReported: null,
+    unreconciledEstimated: 0,
+  };
+}
+
+/**
+ * Reconciles a new projection sample against a thread's running accumulator.
+ * On the first sample for a thread, establishes baselines without counting history as a spike.
+ * On subsequent samples, credits live text/thinking deltas immediately and tops up any extra
+ * hidden/encrypted tokens when exact provider turn usage lands (without double-counting).
+ */
+export function reconcileThreadOutputSample(
+  accumulator: ThreadOutputAccumulator,
+  sample: ProjectionOutputTotals,
+): number {
+  if (accumulator.lastEstimated === null || accumulator.lastReported === null) {
+    accumulator.lastEstimated = sample.estimatedTokens;
+    accumulator.lastReported = sample.reportedTokens;
+    accumulator.unreconciledEstimated = 0;
+    return 0;
+  }
+
+  let delta = 0;
+
+  if (sample.estimatedTokens > accumulator.lastEstimated) {
+    const estDelta = sample.estimatedTokens - accumulator.lastEstimated;
+    delta += estDelta;
+    accumulator.unreconciledEstimated += estDelta;
+  }
+  accumulator.lastEstimated = sample.estimatedTokens;
+
+  if (sample.reportedTokens > accumulator.lastReported) {
+    const repDelta = sample.reportedTokens - accumulator.lastReported;
+    const netAdditional = Math.max(0, repDelta - accumulator.unreconciledEstimated);
+    accumulator.unreconciledEstimated = Math.max(0, accumulator.unreconciledEstimated - repDelta);
+    delta += netAdditional;
+  }
+  accumulator.lastReported = sample.reportedTokens;
+
+  return delta;
+}
+
 export function createOutputMeterState(): OutputMeterSampleState {
   return {
     bucketsByDriver: new Map(),
@@ -156,15 +215,24 @@ export function buildOutputMeterSnapshot(
   };
 }
 
+function estimateUnknownInputChars(value: unknown): number {
+  if (typeof value === "string") return value.length;
+  if (value === null || value === undefined) return 0;
+  try {
+    return JSON.stringify(value).length;
+  } catch {
+    return 0;
+  }
+}
+
 /**
- * Estimates cumulative output tokens emitted by a thread projection.
- * Combines live character counts (assistant messages, reasoning, plans, tool inputs/edits)
- * with exact reported provider turn output tokens via a monotone max so streaming chunks
- * register smoothly without double-counting when final turn usage lands.
+ * Extracts both live character-estimated tokens (assistant replies, thinking/reasoning, plans,
+ * commands, file edits, tool inputs, and inline native subagent progress) and exact reported
+ * provider turn output + reasoning tokens.
  */
-export function extractProjectionOutputTokens(
+export function extractProjectionOutputTotals(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
-): number {
+): ProjectionOutputTotals {
   let charCount = 0;
 
   for (const message of projection.messages) {
@@ -191,12 +259,22 @@ export function extractProjectionOutputTokens(
           charCount += item.diffStr.length;
         }
         break;
+      case "dynamic_tool":
+        charCount += estimateUnknownInputChars(item.input);
+        break;
+      case "subagent":
+        // Count the parent's prompt to a subagent; for inline native subagents without a child
+        // thread stream, also count streamed progress and result text.
+        charCount += item.prompt.length;
+        if (item.childThreadId === null) {
+          if (item.progress !== undefined) charCount += item.progress.length;
+          if (item.result !== null) charCount += item.result.length;
+        }
+        break;
       default:
         break;
     }
   }
-
-  const estimatedFromText = Math.round(charCount / CHARS_PER_TOKEN);
 
   let reportedTokens = 0;
   for (const turn of projection.providerTurns) {
@@ -206,5 +284,8 @@ export function extractProjectionOutputTokens(
     reportedTokens += Math.max(turnOutput, liveOutput);
   }
 
-  return Math.max(estimatedFromText, reportedTokens);
+  return {
+    estimatedTokens: Math.round(charCount / CHARS_PER_TOKEN),
+    reportedTokens,
+  };
 }

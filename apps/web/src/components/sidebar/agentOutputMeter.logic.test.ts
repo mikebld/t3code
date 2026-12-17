@@ -5,9 +5,11 @@ import {
   buildOutputMeterSnapshot,
   computeNiceScaleMax,
   createOutputMeterState,
-  extractProjectionOutputTokens,
+  createThreadOutputAccumulator,
+  extractProjectionOutputTotals,
   formatCompactTokenCount,
   OUTPUT_METER_BUCKET_COUNT,
+  reconcileThreadOutputSample,
   recordDriverTokens,
 } from "./agentOutputMeter.logic";
 
@@ -55,7 +57,7 @@ describe("agentOutputMeter.logic", () => {
     expect(computeNiceScaleMax(343)).toBe(400);
   });
 
-  it("estimates live output tokens from assistant messages, reasoning, and provider turn usage without double counting", () => {
+  it("extracts estimated streaming tokens and exact provider usage separately", () => {
     const projection = {
       messages: [
         { role: "user", text: "ignored user prompt ".repeat(50) },
@@ -67,23 +69,43 @@ describe("agentOutputMeter.logic", () => {
         { type: "proposed_plan", markdown: "c".repeat(200) },
         { type: "command_execution", input: "echo hello" },
       ],
-      providerTurns: [{ tokenUsage: { outputTokens: 120, reasoningOutputTokens: 30 } }],
-    } as unknown as Pick<
-      OrchestrationV2ThreadProjection,
-      "messages" | "turnItems" | "providerTurns"
-    >;
-
-    // 400 + 200 + 200 + 10 = 810 chars / 4 = 203 tokens > 150 reported
-    expect(extractProjectionOutputTokens(projection)).toBe(203);
-
-    const withHigherReported = {
-      ...projection,
       providerTurns: [{ tokenUsage: { outputTokens: 300, reasoningOutputTokens: 80 } }],
     } as unknown as Pick<
       OrchestrationV2ThreadProjection,
       "messages" | "turnItems" | "providerTurns"
     >;
 
-    expect(extractProjectionOutputTokens(withHigherReported)).toBe(380);
+    // 400 + 200 + 200 + 10 = 810 chars / 4 = 203 tokens; reported = 380 tokens.
+    expect(extractProjectionOutputTotals(projection)).toEqual({
+      estimatedTokens: 203,
+      reportedTokens: 380,
+    });
+  });
+
+  it("streams live thinking/text deltas even on long threads where historical reported usage exceeds text length, and reconciles exact hidden tokens without double-counting", () => {
+    const acc = createThreadOutputAccumulator();
+
+    // Baseline on a long thread: historical reportedTokens (65_000) >> estimatedTokens (40_000).
+    expect(
+      reconcileThreadOutputSample(acc, { estimatedTokens: 40_000, reportedTokens: 65_000 }),
+    ).toBe(0);
+
+    // Live reasoning + reply streams +250 estimated tokens before usage flush.
+    expect(
+      reconcileThreadOutputSample(acc, { estimatedTokens: 40_250, reportedTokens: 65_000 }),
+    ).toBe(250);
+
+    // Exact provider turn usage arrives with +400 output + hidden reasoning tokens -> only +150 net top-up.
+    expect(
+      reconcileThreadOutputSample(acc, { estimatedTokens: 40_250, reportedTokens: 65_400 }),
+    ).toBe(150);
+
+    // Next turn streams +100 estimated tokens, provider reports +90 (lower than estimate) -> 0 extra.
+    expect(
+      reconcileThreadOutputSample(acc, { estimatedTokens: 40_350, reportedTokens: 65_400 }),
+    ).toBe(100);
+    expect(
+      reconcileThreadOutputSample(acc, { estimatedTokens: 40_350, reportedTokens: 65_490 }),
+    ).toBe(0);
   });
 });

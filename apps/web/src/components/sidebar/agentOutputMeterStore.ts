@@ -16,11 +16,14 @@ import { environmentThreadShells, environmentThreadStateAtom } from "../../state
 import {
   buildOutputMeterSnapshot,
   createOutputMeterState,
-  extractProjectionOutputTokens,
+  createThreadOutputAccumulator,
+  extractProjectionOutputTotals,
   OUTPUT_METER_BUCKET_MS,
   OUTPUT_METER_WINDOW_MS,
+  reconcileThreadOutputSample,
   recordDriverTokens,
   type OutputMeterSnapshot,
+  type ThreadOutputAccumulator,
 } from "./agentOutputMeter.logic";
 
 const OPEN_STORAGE_KEY = "t3code:sidebar-agent-output-meter-open";
@@ -32,7 +35,7 @@ interface WatchedThreadEntry {
   readonly environmentId: EnvironmentId;
   readonly threadId: EnvironmentThreadShell["id"];
   instanceId: ProviderInstanceId;
-  baseline: number | null;
+  readonly accumulator: ThreadOutputAccumulator;
   stoppedAt: number | null;
   unsubscribe: () => void;
 }
@@ -206,7 +209,7 @@ function watchThread(thread: EnvironmentThreadShell): void {
     environmentId: thread.environmentId,
     threadId: thread.id,
     instanceId,
-    baseline: null,
+    accumulator: createThreadOutputAccumulator(),
     stoppedAt: null,
     unsubscribe: () => {},
   };
@@ -214,20 +217,10 @@ function watchThread(thread: EnvironmentThreadShell): void {
   const handleState = (result: AsyncResult.AsyncResult<EnvironmentThreadState, unknown>) => {
     if (!AsyncResult.isSuccess(result) || Option.isNone(result.value.data)) return;
     const projection = result.value.data.value;
-    const total = extractProjectionOutputTokens(projection);
-
-    if (entry.baseline === null) {
-      entry.baseline = total;
-      return;
-    }
-    if (total < entry.baseline) {
-      entry.baseline = total;
-      return;
-    }
-    const delta = total - entry.baseline;
+    const sample = extractProjectionOutputTotals(projection);
+    const delta = reconcileThreadOutputSample(entry.accumulator, sample);
     if (delta <= 0) return;
 
-    entry.baseline = total;
     const nowMs = Date.now();
     const activeInstanceId = projection.thread.modelSelection.instanceId ?? entry.instanceId;
     const driverKind = inferDriverKind(entry.environmentId, activeInstanceId);
