@@ -1,8 +1,9 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { isDelegatedAppThread } from "@t3tools/contracts";
+
+import { hasFreshUnseenCompletion } from "./unreadExpiry.logic";
 
 export type LiveAgentPriority = "approval" | "input" | "working";
 export type AttentionQueueKind = "approval" | "input" | "unseen";
@@ -368,6 +369,7 @@ const ATTENTION_RANK: Record<AttentionQueueKind, number> = {
 export function selectAttentionQueue(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   nowIso: string = new Date().toISOString(),
+  unreadExpiredBeforeMs = 0,
 ): readonly AttentionQueueEntry[] {
   const entries: Array<AttentionQueueEntry & { readonly updatedAt: string }> = [];
   for (const thread of threads) {
@@ -380,7 +382,10 @@ export function selectAttentionQueue(
       kind = "approval";
     } else if (priority === "input") {
       kind = "input";
-    } else if (!isSubagentLiveThread(thread) && hasUnseenCompletion(thread)) {
+    } else if (
+      !isSubagentLiveThread(thread) &&
+      hasFreshUnseenCompletion(thread, unreadExpiredBeforeMs)
+    ) {
       kind = "unseen";
     }
     if (kind === null) continue;

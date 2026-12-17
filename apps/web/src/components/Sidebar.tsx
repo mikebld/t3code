@@ -29,6 +29,7 @@ import {
   hasActiveSidebarQuickFilters,
   type SidebarQuickFilterState,
 } from "./sidebar/SidebarQuickFilters.logic";
+import { useUnreadExpiredBefore } from "./sidebar/unreadExpiryStore";
 import {
   isSplitCardDragId,
   SidebarSplitPairsBlock,
@@ -1472,7 +1473,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [quickFilter, setQuickFilter] = useState<SidebarQuickFilterState>(
     EMPTY_SIDEBAR_QUICK_FILTERS,
   );
-  const filteredListedThreads = applySidebarQuickFilters(listedThreads, quickFilter);
+  const unreadExpiredBefore = useUnreadExpiredBefore();
+  const filteredListedThreads = applySidebarQuickFilters(
+    listedThreads,
+    quickFilter,
+    undefined,
+    unreadExpiredBefore,
+  );
   const quickFiltersActive = hasActiveSidebarQuickFilters(quickFilter);
 
   const {

@@ -17,6 +17,7 @@ import { useSharedPullRequestSummary } from "../../state/pullRequests";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import {
   classifyPrWatchSeverity,
   selectOpenWatchedPrs,
@@ -110,12 +111,14 @@ const PrWatchRow = memo(function PrWatchRow({
     `PR #${candidate.link.number}`;
 
   const threadRef = scopeThreadRef(candidate.thread.environmentId, candidate.thread.id);
+  const prefetch = useThreadIntentPrefetch(threadRef);
 
   return (
     <SharedTooltipTrigger
       render={
         <button
           type="button"
+          {...prefetch}
           onClick={() => onOpenThread(threadRef)}
           className={cn(
             "flex w-full min-w-0 cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-2xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset",

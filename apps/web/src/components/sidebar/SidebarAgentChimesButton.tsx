@@ -14,6 +14,7 @@ import {
   type ThreadChimeSnapshot,
 } from "./agentChime.logic";
 import { selectAttentionQueue } from "./SidebarLiveAgentsStrip.logic";
+import { useUnreadExpiredBefore } from "./unreadExpiryStore";
 
 const CHIMES_STORAGE_KEY = "t3code:sidebar-agent-chimes-enabled";
 const MIN_CHIME_GAP_MS = 1_500;
@@ -94,10 +95,11 @@ export const SidebarAgentChimesButton = memo(function SidebarAgentChimesButton()
   const gt = useGT();
   const [enabled, setEnabled] = useState(readInitialChimesEnabled);
   const threads = useQuietThreadShells();
+  const unreadExpiredBefore = useUnreadExpiredBefore();
   const prevSnapshotsRef = useRef<Map<string, ThreadChimeSnapshot> | null>(null);
   const lastChimeAtRef = useRef(0);
 
-  const attentionCount = selectAttentionQueue(threads).length;
+  const attentionCount = selectAttentionQueue(threads, undefined, unreadExpiredBefore).length;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates document.title unread count badge when threads await attention
   useEffect(() => {

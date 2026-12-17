@@ -1,8 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
 import { isDelegatedAppThread, type EnvironmentId } from "@t3tools/contracts";
+
+import { hasFreshUnseenCompletion } from "./unreadExpiry.logic";
 
 export interface SidebarQuickFilterState {
   readonly needsYou: boolean;
@@ -23,6 +24,7 @@ export function hasActiveSidebarQuickFilters(filter: SidebarQuickFilterState): b
 export function threadNeedsAttention(
   thread: EnvironmentThreadShell,
   nowIso: string = new Date().toISOString(),
+  unreadExpiredBeforeMs = 0,
 ): boolean {
   if (thread.archivedAt != null || thread.deletedAt != null) return false;
   if (thread.settledOverride === "settled") return false;
@@ -36,7 +38,7 @@ export function threadNeedsAttention(
   ) {
     return false;
   }
-  return hasUnseenCompletion(thread);
+  return hasFreshUnseenCompletion(thread, unreadExpiredBeforeMs);
 }
 
 export function threadHasOpenPullRequest(thread: EnvironmentThreadShell): boolean {
@@ -52,13 +54,14 @@ export function applySidebarQuickFilters(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   filter: SidebarQuickFilterState,
   nowIso: string = new Date().toISOString(),
+  unreadExpiredBeforeMs = 0,
 ): ReadonlyArray<EnvironmentThreadShell> {
   if (!hasActiveSidebarQuickFilters(filter)) return threads;
   return threads.filter((thread) => {
     if (filter.environmentId !== null && thread.environmentId !== filter.environmentId) {
       return false;
     }
-    if (filter.needsYou && !threadNeedsAttention(thread, nowIso)) {
+    if (filter.needsYou && !threadNeedsAttention(thread, nowIso, unreadExpiredBeforeMs)) {
       return false;
     }
     if (filter.hasPr && !threadHasOpenPullRequest(thread)) {

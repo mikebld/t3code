@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { BellDotIcon, XIcon } from "lucide-react";
+import { BellDotIcon, CheckCheckIcon, XIcon } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
 
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -19,6 +19,8 @@ import {
   threadNeedsAttention,
   type SidebarQuickFilterState,
 } from "./SidebarQuickFilters.logic";
+import { hasFreshUnseenCompletion } from "./unreadExpiry.logic";
+import { markAllUnseenCompletionsRead, useUnreadExpiredBefore } from "./unreadExpiryStore";
 
 export const SidebarQuickFilters = memo(function SidebarQuickFilters({
   threads,
@@ -34,6 +36,7 @@ export const SidebarQuickFilters = memo(function SidebarQuickFilters({
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const machineById = useAtomValue(environmentSummaries.machineByIdAtom);
+  const unreadExpiredBefore = useUnreadExpiredBefore();
 
   const connectedMachines = [...configs]
     .filter(([envId]) => presentations.get(envId)?.connection.phase === "connected")
@@ -44,10 +47,21 @@ export const SidebarQuickFilters = memo(function SidebarQuickFilters({
       machine: machineById.get(environmentId) ?? ("server" as const),
     }));
 
+  const nowIso = new Date().toISOString();
   let needsYouCount = 0;
+  let freshUnseenCount = 0;
   let openPrCount = 0;
   for (const thread of threads) {
-    if (threadNeedsAttention(thread)) needsYouCount += 1;
+    if (threadNeedsAttention(thread, nowIso, unreadExpiredBefore)) {
+      needsYouCount += 1;
+      if (
+        !thread.hasPendingApprovals &&
+        !thread.hasPendingUserInput &&
+        hasFreshUnseenCompletion(thread, unreadExpiredBefore)
+      ) {
+        freshUnseenCount += 1;
+      }
+    }
     if (threadHasOpenPullRequest(thread)) openPrCount += 1;
   }
 
@@ -159,6 +173,24 @@ export const SidebarQuickFilters = memo(function SidebarQuickFilters({
             <span className="font-mono tabular-nums opacity-80">{openPrCount}</span>
           ) : null}
         </button>
+      ) : null}
+
+      {filter.needsYou && freshUnseenCount > 0 ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`Mark all finished threads as read`}
+              onClick={() => markAllUnseenCompletionsRead()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-sidebar-border/70 bg-sidebar/55 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset"
+            />
+          }
+          label={gt`Clear finished unread badges`}
+          side="bottom"
+        >
+          <CheckCheckIcon className="size-2.5 shrink-0" />
+          <span>{gt`Read`}</span>
+        </SharedTooltipTrigger>
       ) : null}
 
       {active ? (

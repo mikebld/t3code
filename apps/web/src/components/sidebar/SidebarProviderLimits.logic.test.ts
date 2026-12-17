@@ -2,7 +2,11 @@ import type { LimitPool, LimitPoolWindow } from "@t3tools/shared/usageLimits";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildSidebarProviderLimitRows, sidebarLimitTone } from "./SidebarProviderLimits.logic";
+import {
+  buildSidebarProviderLimitRows,
+  selectMostUrgentLimitWarning,
+  sidebarLimitTone,
+} from "./SidebarProviderLimits.logic";
 
 function makeWindow(
   overrides: Partial<LimitPoolWindow> & Pick<LimitPoolWindow, "id" | "kind" | "label">,
@@ -131,5 +135,26 @@ describe("SidebarProviderLimits.logic", () => {
     expect(sidebarLimitTone(11)).toBe("warning");
     expect(sidebarLimitTone(20)).toBe("warning");
     expect(sidebarLimitTone(21)).toBeNull();
+  });
+
+  it("picks the single tightest warning/error limit window across providers", () => {
+    const calmPool = makePool("codex", [
+      makeWindow({ id: "5h", kind: "session", label: "5h", remainingPercent: 60 }),
+    ]);
+    const warnPool = makePool("claudeAgent", [
+      makeWindow({ id: "5h", kind: "session", label: "Session", remainingPercent: 18 }),
+      makeWindow({ id: "7d", kind: "weekly", label: "Weekly", remainingPercent: 72 }),
+    ]);
+    const errPool = makePool("antigravity", [
+      makeWindow({ id: "3p-5h", kind: "session", label: "Claude · 5h", remainingPercent: 8 }),
+    ]);
+
+    expect(selectMostUrgentLimitWarning(buildSidebarProviderLimitRows([calmPool]))).toBeNull();
+    const urgent = selectMostUrgentLimitWarning(
+      buildSidebarProviderLimitRows([calmPool, warnPool, errPool]),
+    );
+    expect(urgent?.driver).toBe(ProviderDriverKind.make("antigravity"));
+    expect(urgent?.tone).toBe("error");
+    expect(urgent?.window.remainingPercent).toBe(8);
   });
 });

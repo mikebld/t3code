@@ -157,3 +157,35 @@ export function buildSidebarProviderLimitRows(
     ];
   });
 }
+
+export interface UrgentLimitWarning {
+  readonly driver: ServerProvider["driver"];
+  readonly shortLabel: string;
+  readonly window: LimitPoolWindow;
+  readonly tone: Exclude<SidebarLimitTone, null>;
+}
+
+/**
+ * Picks the single lowest-headroom provider limit window at warning (<= 20%) or error (<= 10%),
+ * or null when every provider has comfortable quota left.
+ */
+export function selectMostUrgentLimitWarning(
+  rows: readonly SidebarProviderLimitRow[],
+): UrgentLimitWarning | null {
+  let best: UrgentLimitWarning | null = null;
+  for (const row of rows) {
+    for (const meter of row.meters) {
+      const tone = sidebarLimitTone(meter.window.remainingPercent);
+      if (tone === null) continue;
+      if (best === null || meter.window.remainingPercent < best.window.remainingPercent) {
+        best = {
+          driver: row.pool.driver,
+          shortLabel: meter.shortLabel,
+          window: meter.window,
+          tone,
+        };
+      }
+    }
+  }
+  return best;
+}

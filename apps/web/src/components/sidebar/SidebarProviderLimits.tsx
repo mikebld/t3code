@@ -28,6 +28,7 @@ import { barColor } from "../usage/UsageLimits";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import {
   buildSidebarProviderLimitRows,
+  selectMostUrgentLimitWarning,
   sidebarLimitTone,
   type SidebarLimitMeter,
   type SidebarProviderLimitRow,
@@ -47,6 +48,7 @@ function ProgressRingArc({
   radius,
   strokeWidth,
   remaining,
+  paceRemaining = null,
   color,
   secondary = false,
   onBackdrop = false,
@@ -54,6 +56,7 @@ function ProgressRingArc({
   readonly radius: number;
   readonly strokeWidth: number;
   readonly remaining: number;
+  readonly paceRemaining?: number | null;
   readonly color: string;
   readonly secondary?: boolean;
   readonly onBackdrop?: boolean;
@@ -62,6 +65,22 @@ function ProgressRingArc({
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - clamped / 100);
   const tone = sidebarLimitTone(clamped);
+  const paceTick =
+    paceRemaining !== null && paceRemaining > 1 && paceRemaining < 99
+      ? (() => {
+          const theta = (paceRemaining / 100) * 2 * Math.PI;
+          const cos = Math.cos(theta);
+          const sin = Math.sin(theta);
+          const innerR = radius - 1.25;
+          const outerR = radius + 1.25;
+          return {
+            x1: RING_CENTER + innerR * cos,
+            y1: RING_CENTER + innerR * sin,
+            x2: RING_CENTER + outerR * cos,
+            y2: RING_CENTER + outerR * sin,
+          };
+        })()
+      : null;
 
   return (
     <>
@@ -96,6 +115,18 @@ function ProgressRingArc({
             tone === "error" ? "text-error" : tone === "warning" ? "text-warning" : null,
           )}
           stroke={tone === null ? color : "currentColor"}
+        />
+      ) : null}
+      {paceTick !== null ? (
+        <line
+          x1={paceTick.x1}
+          y1={paceTick.y1}
+          x2={paceTick.x2}
+          y2={paceTick.y2}
+          stroke="currentColor"
+          strokeWidth={1.05}
+          strokeLinecap="round"
+          className={onBackdrop ? "text-white/85" : "text-foreground/75"}
         />
       ) : null}
     </>
@@ -255,6 +286,7 @@ function ProviderLimitRing({
             radius={dual ? 10.25 : 9.5}
             strokeWidth={1.5}
             remaining={outer.window.remainingPercent}
+            paceRemaining={outer.window.paceRemainingPercent}
             color={color}
             onBackdrop={onBackdrop}
           />
@@ -408,5 +440,65 @@ export const SidebarProviderLimits = memo(function SidebarProviderLimits({
         />
       ))}
     </div>
+  );
+});
+
+/** Compact sidebar footer warning pill surfaced only when a provider hits <= 20% remaining quota. */
+export const SidebarUsageLimitWarning = memo(function SidebarUsageLimitWarning() {
+  const navigate = useNavigate();
+  const gt = useGT();
+  const m = useMessages();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const rows = buildSidebarProviderLimitRows(pools, m);
+  const urgent = selectMostUrgentLimitWarning(rows);
+  if (urgent === null) return null;
+
+  const fullLabel = providerClients.get(urgent.driver)?.label ?? String(urgent.driver);
+  const next = nextPoolReset(urgent.window, now);
+  const resetDuration = next ? formatDuration(next.at - now, m) : null;
+  const isError = urgent.tone === "error";
+
+  const handleOpenUsage = () => {
+    const current = readUsagePagePreferences();
+    if (current.metric !== "limits") {
+      saveUsagePagePreferences({ ...current, metric: "limits" });
+    }
+    if (isMobile) {
+      setOpenMobile(false);
+    }
+    void navigate({ to: "/usage" });
+  };
+
+  return (
+    <button
+      type="button"
+      data-sidebar-usage-limit-warning
+      onClick={handleOpenUsage}
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-2xs transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+        isError
+          ? "border-error/40 bg-error/12 text-error-foreground hover:bg-error/18"
+          : "border-warning/35 bg-warning/12 text-warning-foreground hover:bg-warning/18",
+      )}
+    >
+      <ProviderInstanceIcon
+        driverKind={urgent.driver}
+        displayName={fullLabel}
+        size="compact"
+        iconClassName="size-3.5 shrink-0"
+      />
+      <span className="min-w-0 flex-1 truncate font-medium">
+        {`${fullLabel} · ${urgent.shortLabel}`}
+      </span>
+      <span className="shrink-0 font-mono text-3xs tabular-nums">
+        {resetDuration
+          ? gt`${{ remaining: urgent.window.remainingPercent }}% · ${{ duration: resetDuration }}`
+          : gt`${{ remaining: urgent.window.remainingPercent }}% left`}
+      </span>
+    </button>
   );
 });

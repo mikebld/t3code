@@ -32,7 +32,7 @@ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarAgentChimesButton } from "./SidebarAgentChimesButton";
 import { SidebarAgentOutputMeter, SidebarAgentOutputToggleItem } from "./SidebarAgentOutputMeter";
 import { SidebarMachineVitalsButton } from "./SidebarMachineVitalsButton";
-import { SidebarProviderLimits } from "./SidebarProviderLimits";
+import { SidebarProviderLimits, SidebarUsageLimitWarning } from "./SidebarProviderLimits";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { SidebarWeatherBackdrop, SidebarWeatherStatusRow } from "./SidebarWeatherBackdrop";
@@ -282,6 +282,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarHostPressureWarning />
+        <SidebarUsageLimitWarning />
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
         <SidebarAgentOutputMeter />

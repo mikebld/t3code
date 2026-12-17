@@ -34,6 +34,7 @@ import {
   toggleAgentOutputMeterOpen,
   useAgentOutputMeter,
 } from "./agentOutputMeterStore";
+import { ThreadPrefetchButton } from "./useThreadIntentPrefetch";
 
 const SVG_WIDTH = 200;
 const SVG_HEIGHT = 76;
@@ -439,8 +440,9 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
                         <ul className="mt-2 flex flex-col gap-1">
                           {driverThreads.map((entry) => (
                             <li key={entry.threadKey}>
-                              <button
+                              <ThreadPrefetchButton
                                 type="button"
+                                threadRef={entry.threadRef}
                                 onClick={() =>
                                   void navigate({
                                     to: "/$environmentId/$threadId",
@@ -457,7 +459,7 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
                                     ? gt`${{ rate: entry.currentTokPerSec }}/s`
                                     : gt`${{ count: formatCompactTokenCount(entry.totalTokensInWindow) }} tok`}
                                 </span>
-                              </button>
+                              </ThreadPrefetchButton>
                             </li>
                           ))}
                         </ul>

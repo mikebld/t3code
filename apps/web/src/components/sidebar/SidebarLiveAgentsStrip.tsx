@@ -15,6 +15,7 @@ import { useGT, useMessages } from "gt-react";
 import {
   BellDotIcon,
   BotIcon,
+  CheckCheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
@@ -51,6 +52,8 @@ import {
   type ThreadContextWindowUsage,
 } from "./agentOutputMeter.logic";
 import { useAgentOutputMeter } from "./agentOutputMeterStore";
+import { markAllUnseenCompletionsRead, useUnreadExpiredBefore } from "./unreadExpiryStore";
+import { ThreadPrefetchButton } from "./useThreadIntentPrefetch";
 import {
   buildLiveAgentsModel,
   pickNextAttentionTarget,
@@ -549,9 +552,10 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
 
   const { snapshot: meterSnapshot } = useAgentOutputMeter();
   const { groups: splitGroups } = useSplitThreadState();
+  const unreadExpiredBefore = useUnreadExpiredBefore();
 
   const model = buildLiveAgentsModel(threads);
-  const attentionQueue = selectAttentionQueue(threads);
+  const attentionQueue = selectAttentionQueue(threads, undefined, unreadExpiredBefore);
   const hasEntries = model.groups.length > 0 || model.orphanSubagents.length > 0;
   const hasAttentionQueue = attentionQueue.length > 0;
   const isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
@@ -627,23 +631,42 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
   // Compact unseen-ready jump strip when no agents are actively running.
   if (!hasEntries && hasAttentionQueue) {
     const first = attentionQueue[0]!;
+    const hasOnlyUnseen = attentionQueue.every((entry) => entry.kind === "unseen");
     return (
       <div className="mt-1.5" data-sidebar-attention-strip>
-        <button
-          type="button"
-          onClick={() => jumpToNextAttention()}
-          className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-sidebar-border/80 bg-sidebar/65 px-2.5 py-1.5 text-left text-2xs text-sidebar-muted-foreground backdrop-blur-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset"
-        >
-          <BellDotIcon className="size-3.5 shrink-0 text-primary" />
-          <span className="min-w-0 flex-1 truncate font-medium text-sidebar-foreground">
-            {attentionQueue.length === 1
-              ? first.thread.title.trim() || gt`Ready thread`
-              : gt`${{ count: attentionQueue.length }} threads ready for you`}
-          </span>
-          <span className="shrink-0 rounded-sm bg-muted/70 px-1 py-0.5 text-3xs font-medium text-muted-foreground">
-            {attentionShortcutLabel}
-          </span>
-        </button>
+        <div className="flex w-full min-w-0 items-center overflow-hidden rounded-lg border border-sidebar-border/80 bg-sidebar/65 backdrop-blur-xs">
+          <button
+            type="button"
+            onClick={() => jumpToNextAttention()}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-2xs text-sidebar-muted-foreground transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset"
+          >
+            <BellDotIcon className="size-3.5 shrink-0 text-primary" />
+            <span className="min-w-0 flex-1 truncate font-medium text-sidebar-foreground">
+              {attentionQueue.length === 1
+                ? first.thread.title.trim() || gt`Ready thread`
+                : gt`${{ count: attentionQueue.length }} threads ready for you`}
+            </span>
+            <span className="shrink-0 rounded-sm bg-muted/70 px-1 py-0.5 text-3xs font-medium text-muted-foreground">
+              {attentionShortcutLabel}
+            </span>
+          </button>
+          {hasOnlyUnseen ? (
+            <SharedTooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`Mark all finished threads as read`}
+                  onClick={() => markAllUnseenCompletionsRead()}
+                  className="inline-flex h-full shrink-0 cursor-pointer items-center justify-center border-l border-sidebar-border/50 px-2 py-1.5 text-muted-foreground transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset"
+                />
+              }
+              label={gt`Mark all read`}
+              side="bottom"
+            >
+              <CheckCheckIcon className="size-3" />
+            </SharedTooltipTrigger>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -796,8 +819,9 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
         >
           <SharedTooltipTrigger
             render={
-              <button
+              <ThreadPrefetchButton
                 type="button"
+                threadRef={ref}
                 data-sidebar-live-subagent={sub.kind}
                 onClick={(event) => handleThreadClick(ref, sub.kind === "thread", event)}
                 className={cn(
@@ -973,8 +997,9 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                 <SharedTooltipTrigger
                   key={item.key}
                   render={
-                    <button
+                    <ThreadPrefetchButton
                       type="button"
+                      threadRef={ref}
                       aria-label={tooltip}
                       onClick={(event) => handleThreadClick(ref, true, event)}
                       className={cn(
@@ -1184,8 +1209,9 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                 >
                   <SharedTooltipTrigger
                     render={
-                      <button
+                      <ThreadPrefetchButton
                         type="button"
+                        threadRef={ref}
                         onClick={(event) => handleThreadClick(ref, true, event)}
                         className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-1.5 pl-2.5 text-left text-xs outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
                       />
