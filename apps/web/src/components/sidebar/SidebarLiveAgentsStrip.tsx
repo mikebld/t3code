@@ -1,28 +1,59 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { PUSH_HOOKS_APPROVAL_QUESTION } from "@t3tools/client-runtime/state/thread-requests";
+import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import { useGT } from "gt-react";
-import { BotIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
+import { useGT, useMessages } from "gt-react";
+import {
+  BellDotIcon,
+  BotIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  Columns2Icon,
+  ShieldAlertIcon,
+} from "lucide-react";
 import {
   memo,
   useEffect,
+  useEffectEvent,
   useState,
   type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from "react";
 
-import { cn } from "../../lib/utils";
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { cn, isMacPlatform } from "../../lib/utils";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
+import { useSplitThreadState } from "../../splitThreadStore";
+import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { ApprovalText } from "../chat/ApprovalText";
+import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalActions";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
+  formatCompactTokenCount,
+  type LiveThreadMeterMetrics,
+  type ThreadContextWindowUsage,
+} from "./agentOutputMeter.logic";
+import { useAgentOutputMeter } from "./agentOutputMeterStore";
+import {
   buildLiveAgentsModel,
+  pickNextAttentionTarget,
   resolveLiveStripAutoMinimized,
+  selectAttentionQueue,
   type LiveAgentPriority,
   type LiveSubagentItem,
 } from "./SidebarLiveAgentsStrip.logic";
@@ -102,8 +133,15 @@ function resolveSubagentModelInfo(
   return resolveThreadModelInfo(sub.targetThread, providerEntriesByEnvironment);
 }
 
-function LiveModelMeta({ info }: { readonly info: ResolvedLiveModelInfo }) {
-  if (info.providerEntry === null && info.label === null) return null;
+function LiveModelMeta({
+  info,
+  contextWindow,
+}: {
+  readonly info: ResolvedLiveModelInfo;
+  readonly contextWindow: ThreadContextWindowUsage | null;
+}) {
+  if (info.providerEntry === null && info.label === null && contextWindow === null) return null;
+  const showContextBadge = contextWindow !== null && contextWindow.usedPercentage >= 65;
   return (
     <span className="flex min-w-0 items-center gap-1 text-3xs leading-tight text-muted-foreground/80">
       {info.providerEntry ? (
@@ -118,9 +156,136 @@ function LiveModelMeta({ info }: { readonly info: ResolvedLiveModelInfo }) {
         />
       ) : null}
       {info.label ? <span className="min-w-0 truncate">{info.label}</span> : null}
+      {showContextBadge ? (
+        <span
+          className={cn(
+            "shrink-0 tabular-nums",
+            contextWindow.usedPercentage >= 90
+              ? "font-medium text-error-foreground"
+              : contextWindow.usedPercentage >= 75
+                ? "font-medium text-warning-foreground"
+                : "text-muted-foreground/75",
+          )}
+        >
+          {`${contextWindow.usedPercentage}%`}
+        </span>
+      ) : null}
     </span>
   );
 }
+
+function ContextFillHairline({
+  contextWindow,
+}: {
+  readonly contextWindow: ThreadContextWindowUsage | null;
+}) {
+  if (contextWindow === null || contextWindow.usedPercentage <= 0) return null;
+  const barTone =
+    contextWindow.usedPercentage >= 90
+      ? "bg-error/85"
+      : contextWindow.usedPercentage >= 75
+        ? "bg-warning/80"
+        : "bg-muted-foreground/30";
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-sidebar-border/25"
+    >
+      <span
+        className={cn("block h-full transition-[width] duration-300", barTone)}
+        style={{ width: `${contextWindow.usedPercentage}%` }}
+      />
+    </span>
+  );
+}
+
+const InlineLiveApprovalTray = memo(function InlineLiveApprovalTray({
+  threadRef,
+  nested = false,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly nested?: boolean;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const canRespond = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const [respondingId, setRespondingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const approvals = pending?.approvals ?? [];
+  const first = approvals[0] ?? null;
+  if (first === null) return null;
+
+  const extraCount = approvals.length - 1;
+  return (
+    <div
+      data-sidebar-live-inline-approval
+      className={cn(
+        "border-t border-warning/25 bg-warning/8 py-1.5 pr-2.5 text-3xs",
+        nested ? "pl-6" : "pl-2.5",
+      )}
+    >
+      <div className="flex items-start gap-1.5">
+        <ShieldAlertIcon aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-warning" />
+        <div className="min-w-0 flex-1">
+          <div className="line-clamp-2 text-2xs leading-snug text-sidebar-foreground/90">
+            {first.pushHooks ? (
+              messages(PUSH_HOOKS_APPROVAL_QUESTION)
+            ) : (
+              <ApprovalText text={first.detail || first.reason || first.requestKind} />
+            )}
+          </div>
+          {first.responseCapability === "live" ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <ComposerPendingApprovalActions
+                requestId={first.requestId}
+                isResponding={respondingId === first.requestId}
+                canRespond
+                disabled={!canRespond}
+                options={first.options}
+                onRespondToApproval={async (requestId, decision) => {
+                  if (!canRespond || respondingId !== null) return;
+                  setRespondingId(requestId);
+                  setError(null);
+                  const result = await respond({
+                    environmentId: threadRef.environmentId,
+                    input: { threadId: threadRef.threadId, requestId, decision },
+                  });
+                  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                    const failure = squashAtomCommandFailure(result);
+                    setError(
+                      failure instanceof Error
+                        ? failure.message
+                        : gt`Failed to submit approval decision.`,
+                    );
+                  }
+                  setRespondingId(null);
+                  return result;
+                }}
+              />
+              {extraCount > 0 ? (
+                <span className="text-3xs text-muted-foreground tabular-nums">
+                  {gt`+${{ count: extraCount }} more`}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <p className="mt-1 text-3xs text-warning-foreground">
+              {gt`Open thread to restart or respond.`}
+            </p>
+          )}
+          {error !== null ? (
+            <p role="alert" className="mt-1 text-3xs text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+});
 
 const MAX_MINIMIZED_PILLS = 5;
 
@@ -150,8 +315,51 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
   const [collapsedParents, setCollapsedParents] = useState<ReadonlySet<string>>(() => new Set());
   const [orphansCollapsed, setOrphansCollapsed] = useState(false);
 
+  const { snapshot: meterSnapshot } = useAgentOutputMeter();
+  const { groups: splitGroups } = useSplitThreadState();
+
   const model = buildLiveAgentsModel(threads);
+  const attentionQueue = selectAttentionQueue(threads);
   const hasEntries = model.groups.length > 0 || model.orphanSubagents.length > 0;
+  const hasAttentionQueue = attentionQueue.length > 0;
+  const isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+  const attentionShortcutLabel = isMac ? "⌘⇧U" : "Ctrl+Shift+U";
+
+  const activeSplitThreadKeys = (() => {
+    if (routeThreadKey === null) return new Set<string>();
+    const activeGroup = splitGroups.find(
+      (group) =>
+        group.threads.length >= 2 &&
+        group.threads.some((member) => scopedThreadKey(member) === routeThreadKey),
+    );
+    if (!activeGroup) return new Set<string>();
+    return new Set(activeGroup.threads.map((member) => scopedThreadKey(member)));
+  })();
+
+  const jumpToNextAttention = useEffectEvent(() => {
+    const next = pickNextAttentionTarget(attentionQueue, routeThreadKey);
+    if (!next) return;
+    onOpenThread(scopeThreadRef(next.thread.environmentId, next.thread.id));
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd/Ctrl+Shift+U hotkey cycling through threads waiting on approval, input, or unseen completions
+  useEffect(() => {
+    if (!hasAttentionQueue) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return;
+      if (isCommandPaletteOpen() || isModelPickerOpen()) return;
+      const modMatch = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!modMatch || !event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "u") return;
+      event.preventDefault();
+      event.stopPropagation();
+      jumpToNextAttention();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [hasAttentionQueue, isMac]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-minimizes the sticky live strip when the thread list scrolls down
   useEffect(() => {
@@ -182,7 +390,31 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
     };
   }, [hasEntries, scrollAnchorRef]);
 
-  if (!hasEntries) return null;
+  if (!hasEntries && !hasAttentionQueue) return null;
+
+  // Compact unseen-ready jump strip when no agents are actively running.
+  if (!hasEntries && hasAttentionQueue) {
+    const first = attentionQueue[0]!;
+    return (
+      <div className="mt-1.5" data-sidebar-attention-strip>
+        <button
+          type="button"
+          onClick={() => jumpToNextAttention()}
+          className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-sidebar-border/80 bg-sidebar/65 px-2.5 py-1.5 text-left text-2xs text-sidebar-muted-foreground backdrop-blur-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset"
+        >
+          <BellDotIcon className="size-3.5 shrink-0 text-primary" />
+          <span className="min-w-0 flex-1 truncate font-medium text-sidebar-foreground">
+            {attentionQueue.length === 1
+              ? first.thread.title.trim() || gt`Ready thread`
+              : gt`${{ count: attentionQueue.length }} threads ready for you`}
+          </span>
+          <span className="shrink-0 rounded-sm bg-muted/70 px-1 py-0.5 text-3xs font-medium text-muted-foreground">
+            {attentionShortcutLabel}
+          </span>
+        </button>
+      </div>
+    );
+  }
 
   const isMinimized =
     manualOverride === "minimized" ? true : manualOverride === "expanded" ? false : autoMinimized;
@@ -204,6 +436,12 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
       case "working":
         return gt`Working`;
     }
+  };
+
+  const formatContextTooltip = (metrics: LiveThreadMeterMetrics | undefined): string | null => {
+    const ctx = metrics?.contextWindow;
+    if (!ctx) return null;
+    return gt`Context ${{ used: formatCompactTokenCount(ctx.usedTokens) }} / ${{ max: formatCompactTokenCount(ctx.maxTokens) }} (${{ pct: ctx.usedPercentage }}%)`;
   };
 
   const toggleMinimized = () => {
@@ -246,16 +484,67 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
     onOpenThread(ref);
   };
 
+  const renderSplitIndicatorOrAction = (
+    ref: ScopedThreadRef,
+    threadKey: string,
+    allowSplit: boolean,
+  ) => {
+    if (!allowSplit) return null;
+    if (activeSplitThreadKeys.has(threadKey)) {
+      return (
+        <SharedTooltipTrigger
+          render={
+            <span
+              role="img"
+              aria-label={gt`Open in current split`}
+              className="inline-flex size-4 shrink-0 items-center justify-center text-primary/80"
+            />
+          }
+          label={gt`In current split`}
+          side="top"
+        >
+          <Columns2Icon className="size-2.5" />
+        </SharedTooltipTrigger>
+      );
+    }
+    if (routeThreadKey === null || routeThreadKey === threadKey) return null;
+    return (
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={gt`Open in split view`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onAltClickThread(ref);
+            }}
+            className="hidden size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors outline-hidden ring-ring hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:inline-flex focus-visible:ring-2 focus-visible:ring-inset group-hover/live-row:inline-flex"
+          />
+        }
+        label={gt`Split side-by-side`}
+        side="top"
+      >
+        <Columns2Icon className="size-2.5" />
+      </SharedTooltipTrigger>
+    );
+  };
+
   const renderSubagentRow = (sub: LiveSubagentItem, nested: boolean) => {
     const ref = scopeThreadRef(sub.targetThread.environmentId, sub.targetThread.id);
     const style = priorityBadgeStyle(sub.priority);
     const isActive = sub.threadKey !== null && routeThreadKey === sub.threadKey;
     const title = sub.title || gt`Subagent`;
     const modelInfo = resolveSubagentModelInfo(sub, providerEntriesByEnvironment);
+    const metrics =
+      sub.threadKey !== null ? meterSnapshot.threadMetricsByKey.get(sub.threadKey) : undefined;
+    const tokPerSec = metrics?.currentTokPerSec ?? 0;
+    const contextNote = formatContextTooltip(metrics);
     const tooltip = [
       gt`Subagent`,
       title,
       modelInfo.label,
+      tokPerSec > 0 ? gt`${{ rate: tokPerSec }} tok/s` : null,
+      contextNote,
       sub.parentTitle ? gt`in ${{ parent: sub.parentTitle }}` : null,
       priorityLabel(sub.priority),
       sub.kind === "thread" ? gt`⌥-click to split` : null,
@@ -264,41 +553,53 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
       .join(" · ");
 
     return (
-      <SharedTooltipTrigger
-        key={sub.key}
-        render={
-          <button
-            type="button"
-            data-sidebar-live-subagent={sub.kind}
-            onClick={(event) => handleThreadClick(ref, sub.kind === "thread", event)}
-            className={cn(
-              "relative flex w-full min-w-0 cursor-pointer items-start gap-1.5 py-1.5 pr-2.5 text-left text-2xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active",
-              nested ? "pl-6" : "pl-2.5",
-              isActive
-                ? "bg-sidebar-row-active/60 font-medium text-sidebar-foreground"
-                : "text-sidebar-muted-foreground",
-            )}
-          />
-        }
-        label={tooltip}
-        side="right"
-      >
-        <span
-          aria-hidden="true"
+      <div key={sub.key} className="relative flex flex-col">
+        <div
           className={cn(
-            "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm ring-1 ring-inset",
-            sub.priority === "approval"
-              ? "bg-warning/16 text-warning ring-warning/30"
-              : sub.priority === "input"
-                ? "bg-primary/14 text-primary ring-primary/25"
-                : "bg-muted/65 text-muted-foreground ring-sidebar-border/60",
+            "group/live-row relative flex w-full min-w-0 items-start gap-1 pr-2 transition-colors hover:bg-sidebar-row-hover",
+            isActive
+              ? "bg-sidebar-row-active/60 font-medium text-sidebar-foreground"
+              : "text-sidebar-muted-foreground",
           )}
         >
-          <BotIcon className="size-2.5" />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate leading-tight">{title}</span>
+          <SharedTooltipTrigger
+            render={
+              <button
+                type="button"
+                data-sidebar-live-subagent={sub.kind}
+                onClick={(event) => handleThreadClick(ref, sub.kind === "thread", event)}
+                className={cn(
+                  "flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 py-1.5 text-left text-2xs outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+                  nested ? "pl-6" : "pl-2.5",
+                )}
+              />
+            }
+            label={tooltip}
+            side="right"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm ring-1 ring-inset",
+                sub.priority === "approval"
+                  ? "bg-warning/16 text-warning ring-warning/30"
+                  : sub.priority === "input"
+                    ? "bg-primary/14 text-primary ring-primary/25"
+                    : "bg-muted/65 text-muted-foreground ring-sidebar-border/60",
+              )}
+            >
+              <BotIcon className="size-2.5" />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="min-w-0 truncate leading-tight">{title}</span>
+              <LiveModelMeta info={modelInfo} contextWindow={metrics?.contextWindow ?? null} />
+            </span>
+          </SharedTooltipTrigger>
+
+          <span className="mt-1.5 flex shrink-0 items-center gap-1">
+            {sub.threadKey !== null
+              ? renderSplitIndicatorOrAction(ref, sub.threadKey, sub.kind === "thread")
+              : null}
             {!nested ? (
               <span className="shrink-0 rounded-sm bg-muted/65 px-1 py-0.5 text-3xs leading-none font-medium text-muted-foreground">
                 {gt`Sub`}
@@ -306,7 +607,7 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
             ) : null}
             <span
               className={cn(
-                "inline-flex shrink-0 items-center gap-1 text-3xs font-medium",
+                "inline-flex shrink-0 items-center gap-1 pr-0.5 text-3xs font-medium tabular-nums",
                 style.textClass,
               )}
             >
@@ -318,12 +619,19 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                   style.pulse && "animate-pulse",
                 )}
               />
-              <span>{priorityLabel(sub.priority)}</span>
+              <span>
+                {sub.priority === "working" && tokPerSec > 0
+                  ? gt`${{ rate: tokPerSec }}/s`
+                  : priorityLabel(sub.priority)}
+              </span>
             </span>
           </span>
-          <LiveModelMeta info={modelInfo} />
-        </span>
-      </SharedTooltipTrigger>
+          <ContextFillHairline contextWindow={metrics?.contextWindow ?? null} />
+        </div>
+        {sub.thread !== null && sub.thread.hasPendingApprovals ? (
+          <InlineLiveApprovalTray threadRef={ref} nested={nested} />
+        ) : null}
+      </div>
     );
   };
 
@@ -400,6 +708,7 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
               const project =
                 projectByKey.get(`${item.thread.environmentId}:${item.thread.projectId}`) ?? null;
               const modelInfo = resolveThreadModelInfo(item.thread, providerEntriesByEnvironment);
+              const metrics = meterSnapshot.threadMetricsByKey.get(item.key);
               const style = priorityBadgeStyle(item.priority);
               const isActive = routeThreadKey === item.key;
               const title = item.thread.title.trim() || gt`Thread`;
@@ -407,6 +716,10 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                 item.isSubagent ? gt`Subagent` : null,
                 title,
                 modelInfo.label,
+                metrics && metrics.currentTokPerSec > 0
+                  ? gt`${{ rate: metrics.currentTokPerSec }} tok/s`
+                  : null,
+                formatContextTooltip(metrics),
                 priorityLabel(item.priority),
                 gt`⌥-click to split`,
               ]
@@ -456,12 +769,27 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
             ) : null}
           </div>
 
-          {model.attentionCount > 0 ? (
-            <span className="shrink-0 text-3xs font-medium text-warning-foreground tabular-nums">
-              {model.attentionCount === 1
-                ? gt`Needs you`
-                : gt`${{ count: model.attentionCount }} need you`}
-            </span>
+          {hasAttentionQueue ? (
+            <SharedTooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => jumpToNextAttention()}
+                  aria-label={gt`Jump to next thread needing attention`}
+                  className={cn(
+                    "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 text-3xs font-medium tabular-nums transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+                    hasAttention
+                      ? "bg-warning/16 text-warning-foreground hover:bg-warning/24"
+                      : "bg-muted/70 text-sidebar-foreground hover:bg-sidebar-row-hover",
+                  )}
+                />
+              }
+              label={gt`Next needing you (${{ shortcut: attentionShortcutLabel }})`}
+              side="bottom"
+            >
+              <BellDotIcon className="size-2.5" />
+              <span>{attentionQueue.length}</span>
+            </SharedTooltipTrigger>
           ) : null}
 
           <button
@@ -548,7 +876,32 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
           </div>
 
           <span className="flex shrink-0 items-center gap-1.5">
-            <span className="text-3xs text-muted-foreground/70">{gt`⌥-click to split`}</span>
+            {hasAttentionQueue ? (
+              <SharedTooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-sidebar-attention-jump
+                    onClick={() => jumpToNextAttention()}
+                    aria-label={gt`Jump to next thread needing you`}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-3xs font-medium tabular-nums transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+                      hasAttention
+                        ? "bg-warning/16 text-warning-foreground ring-1 ring-inset ring-warning/30 hover:bg-warning/24"
+                        : "bg-muted/65 text-sidebar-foreground hover:bg-sidebar-row-hover",
+                    )}
+                  />
+                }
+                label={gt`Jump to next needing you (${{ shortcut: attentionShortcutLabel }})`}
+                side="bottom"
+              >
+                <BellDotIcon className="size-2.5 shrink-0" />
+                <span>{attentionQueue.length}</span>
+                <span className="opacity-70">{attentionShortcutLabel}</span>
+              </SharedTooltipTrigger>
+            ) : (
+              <span className="text-3xs text-muted-foreground/70">{gt`⌥-click to split`}</span>
+            )}
             <button
               type="button"
               onClick={toggleMinimized}
@@ -560,33 +913,50 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
           </span>
         </div>
 
-        <div className="flex max-h-60 flex-col divide-y divide-sidebar-border/40 overflow-y-auto">
+        <div className="flex max-h-68 flex-col divide-y divide-sidebar-border/40 overflow-y-auto">
           {model.groups.map((group) => {
             const ref = scopeThreadRef(group.parent.environmentId, group.parent.id);
             const project =
               projectByKey.get(`${group.parent.environmentId}:${group.parent.projectId}`) ?? null;
             const modelInfo = resolveThreadModelInfo(group.parent, providerEntriesByEnvironment);
+            const metrics = meterSnapshot.threadMetricsByKey.get(group.parentKey);
+            const tokPerSec = metrics?.currentTokPerSec ?? 0;
             const statusPriority = group.parentPriority ?? group.groupPriority;
             const style = priorityBadgeStyle(statusPriority);
             const isActive = routeThreadKey === group.parentKey;
             const hasSubagents = group.subagents.length > 0;
             const isSubagentsCollapsed = collapsedParents.has(group.parentKey);
             const hasSubagentAttention = group.subagents.some((sub) => sub.priority !== "working");
+            const contextNote = formatContextTooltip(metrics);
 
             return (
               <div key={group.parentKey} className="flex flex-col">
                 <div
                   className={cn(
-                    "flex w-full min-w-0 items-start gap-1.5 pr-2 transition-colors hover:bg-sidebar-row-hover",
+                    "group/live-row relative flex w-full min-w-0 items-start gap-1 pr-2 transition-colors hover:bg-sidebar-row-hover",
                     isActive
                       ? "bg-sidebar-row-active/60 font-medium text-sidebar-foreground"
                       : "text-sidebar-muted-foreground",
                   )}
                 >
-                  <button
-                    type="button"
-                    onClick={(event) => handleThreadClick(ref, true, event)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-1.5 pl-2.5 text-left text-xs outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        onClick={(event) => handleThreadClick(ref, true, event)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-1.5 pl-2.5 text-left text-xs outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
+                      />
+                    }
+                    label={[
+                      group.parent.title.trim() || gt`Thread`,
+                      modelInfo.label,
+                      tokPerSec > 0 ? gt`${{ rate: tokPerSec }} tok/s` : null,
+                      contextNote,
+                      gt`⌥-click to split`,
+                    ]
+                      .filter((part): part is string => part !== null)
+                      .join(" · ")}
+                    side="right"
                   >
                     {project ? (
                       <ProjectFavicon project={project} className="mt-0.5 size-3.5 shrink-0" />
@@ -600,11 +970,15 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                       <span className="min-w-0 truncate leading-tight">
                         {group.parent.title.trim() || gt`Thread`}
                       </span>
-                      <LiveModelMeta info={modelInfo} />
+                      <LiveModelMeta
+                        info={modelInfo}
+                        contextWindow={metrics?.contextWindow ?? null}
+                      />
                     </span>
-                  </button>
+                  </SharedTooltipTrigger>
 
-                  <span className="mt-1.5 flex shrink-0 items-center gap-1.5">
+                  <span className="mt-1.5 flex shrink-0 items-center gap-1">
+                    {renderSplitIndicatorOrAction(ref, group.parentKey, true)}
                     {hasSubagents ? (
                       <SharedTooltipTrigger
                         render={
@@ -642,7 +1016,7 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                     {group.parentPriority !== null ? (
                       <span
                         className={cn(
-                          "inline-flex shrink-0 items-center gap-1 pr-0.5 text-3xs font-medium",
+                          "inline-flex shrink-0 items-center gap-1 pr-0.5 text-3xs font-medium tabular-nums",
                           style.textClass,
                         )}
                       >
@@ -654,7 +1028,11 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                             style.pulse && "animate-pulse",
                           )}
                         />
-                        <span>{priorityLabel(group.parentPriority)}</span>
+                        <span>
+                          {group.parentPriority === "working" && tokPerSec > 0
+                            ? gt`${{ rate: tokPerSec }}/s`
+                            : priorityLabel(group.parentPriority)}
+                        </span>
                       </span>
                     ) : (
                       <span
@@ -667,7 +1045,12 @@ export const SidebarLiveAgentsStrip = memo(function SidebarLiveAgentsStrip({
                       />
                     )}
                   </span>
+                  <ContextFillHairline contextWindow={metrics?.contextWindow ?? null} />
                 </div>
+
+                {group.parent.hasPendingApprovals ? (
+                  <InlineLiveApprovalTray threadRef={ref} />
+                ) : null}
 
                 {hasSubagents && !isSubagentsCollapsed ? (
                   <div className="relative flex flex-col divide-y divide-sidebar-border/25 border-t border-sidebar-border/30 bg-sidebar-control-surface/35">

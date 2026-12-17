@@ -30,6 +30,7 @@ import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarAgentOutputMeter, SidebarAgentOutputToggleItem } from "./SidebarAgentOutputMeter";
+import { SidebarMachineVitalsButton } from "./SidebarMachineVitalsButton";
 import { SidebarProviderLimits } from "./SidebarProviderLimits";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -264,6 +265,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             />
           ) : null}
           <SidebarAgentOutputToggleItem />
+          <SidebarMachineVitalsButton />
         </>
       )}
       <SidebarThreadUndoNotice />

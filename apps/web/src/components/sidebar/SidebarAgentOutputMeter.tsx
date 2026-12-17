@@ -1,4 +1,5 @@
 import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
 import {
@@ -11,7 +12,9 @@ import {
 } from "react";
 
 import { cn } from "../../lib/utils";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import {
@@ -19,6 +22,7 @@ import {
   formatCompactTokenCount,
   OUTPUT_METER_BUCKET_COUNT,
   OUTPUT_METER_BUCKET_MS,
+  type LiveThreadMeterMetrics,
 } from "./agentOutputMeter.logic";
 import {
   setAgentOutputMeterOpen,
@@ -58,6 +62,7 @@ function yForRate(rate: number, scaleMax: number): number {
 
 export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
   const gt = useGT();
+  const navigate = useNavigate();
   const svgInstanceId = useId();
   const { isOpen, hasLiveOutput, snapshot } = useAgentOutputMeter();
   const plotGroupRef = useRef<SVGGElement | null>(null);
@@ -193,11 +198,10 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
                   : item.currentTokPerSec;
               const isLive = displayedRate > 0;
               const isThinking = clampedHoverIndex === null && item.activity === "thinking";
-              return (
-                <span
-                  key={item.driverKind}
-                  className="inline-flex items-center gap-1.5 text-2xs leading-tight font-medium tabular-nums"
-                >
+              const driverThreads: readonly LiveThreadMeterMetrics[] =
+                snapshot.threadsByDriver.get(item.driverKind) ?? [];
+              const legendRow = (
+                <>
                   <ProviderInstanceIcon
                     driverKind={item.driverKind}
                     displayName={driverDisplayName(item.driverKind)}
@@ -215,7 +219,78 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
                       {gt`thinking`}
                     </span>
                   ) : null}
-                </span>
+                </>
+              );
+
+              if (driverThreads.length === 0) {
+                return (
+                  <span
+                    key={item.driverKind}
+                    className="inline-flex items-center gap-1.5 text-2xs leading-tight font-medium tabular-nums"
+                  >
+                    {legendRow}
+                  </span>
+                );
+              }
+
+              return (
+                <Popover key={item.driverKind}>
+                  <PopoverTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Inspect ${{ provider: driverDisplayName(item.driverKind) }} active threads`}
+                        className="pointer-events-auto -mx-1 inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm px-1 py-0.5 text-left text-2xs leading-tight font-medium tabular-nums transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover/80 focus-visible:ring-2 focus-visible:ring-inset"
+                      />
+                    }
+                  >
+                    {legendRow}
+                  </PopoverTrigger>
+                  <PopoverPopup side="top" align="start" padding="compact" className="w-64">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ProviderInstanceIcon
+                          driverKind={item.driverKind}
+                          displayName={driverDisplayName(item.driverKind)}
+                          size="compact"
+                          iconClassName="size-3.5"
+                        />
+                        <PopoverTitle>{driverDisplayName(item.driverKind)}</PopoverTitle>
+                      </span>
+                      <span
+                        className="text-2xs font-medium tabular-nums"
+                        style={isLive ? { color } : undefined}
+                      >
+                        {gt`${{ rate: item.currentTokPerSec }} tok/s`}
+                      </span>
+                    </div>
+                    <ul className="mt-2 flex flex-col gap-1">
+                      {driverThreads.map((entry) => (
+                        <li key={entry.threadKey}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void navigate({
+                                to: "/$environmentId/$threadId",
+                                params: buildThreadRouteParams(entry.threadRef),
+                              })
+                            }
+                            className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/35 px-2 py-1 text-left text-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
+                          >
+                            <span className="min-w-0 flex-1 truncate text-foreground">
+                              {entry.title}
+                            </span>
+                            <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                              {entry.currentTokPerSec > 0
+                                ? gt`${{ rate: entry.currentTokPerSec }}/s`
+                                : gt`${{ count: formatCompactTokenCount(entry.totalTokensInWindow) }} tok`}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </PopoverPopup>
+                </Popover>
               );
             })
           )}

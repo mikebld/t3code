@@ -1,4 +1,8 @@
-import type { OrchestrationV2ThreadProjection, ProviderDriverKind } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ThreadProjection,
+  ProviderDriverKind,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 
 export const OUTPUT_METER_WINDOW_MS = 60_000;
 export const OUTPUT_METER_BUCKET_MS = 500;
@@ -12,6 +16,31 @@ const SMOOTHING_WEIGHTS = [0.55, 0.3, 0.15] as const;
 
 export type OutputMeterActivity = "idle" | "thinking" | "output";
 
+export interface ThreadContextWindowUsage {
+  readonly usedTokens: number;
+  readonly maxTokens: number;
+  readonly usedPercentage: number;
+}
+
+export interface OutputMeterThreadMeta {
+  readonly threadKey: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly title: string;
+  readonly driverKind: ProviderDriverKind;
+  readonly contextWindow: ThreadContextWindowUsage | null;
+}
+
+export interface LiveThreadMeterMetrics {
+  readonly threadKey: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly title: string;
+  readonly driverKind: ProviderDriverKind;
+  readonly currentTokPerSec: number;
+  readonly totalTokensInWindow: number;
+  readonly activity: OutputMeterActivity;
+  readonly contextWindow: ThreadContextWindowUsage | null;
+}
+
 export interface OutputMeterSampleState {
   /** Map from driverKey -> (bucketIndex -> tokens). */
   readonly bucketsByDriver: Map<string, Map<number, number>>;
@@ -19,6 +48,15 @@ export interface OutputMeterSampleState {
   readonly lastActiveAtByDriver: Map<string, number>;
   /** Most recent activity classification per driver. */
   readonly lastActivityByDriver: Map<
+    string,
+    { readonly kind: "thinking" | "output"; readonly atMs: number }
+  >;
+  /** Map from scopedThreadKey -> (bucketIndex -> tokens). */
+  readonly bucketsByThread: Map<string, Map<number, number>>;
+  /** Metadata & latest context window per observed thread. */
+  readonly metaByThread: Map<string, OutputMeterThreadMeta>;
+  /** Most recent activity classification per thread. */
+  readonly lastActivityByThread: Map<
     string,
     { readonly kind: "thinking" | "output"; readonly atMs: number }
   >;
@@ -41,6 +79,8 @@ export interface OutputMeterSnapshot {
   readonly peakTokPerSec: number;
   readonly scaleMax: number;
   readonly series: readonly OutputMeterSeriesSnapshot[];
+  readonly threadMetricsByKey: ReadonlyMap<string, LiveThreadMeterMetrics>;
+  readonly threadsByDriver: ReadonlyMap<ProviderDriverKind, readonly LiveThreadMeterMetrics[]>;
 }
 
 export interface ProjectionOutputTotals {
@@ -145,7 +185,17 @@ export function createOutputMeterState(): OutputMeterSampleState {
     bucketsByDriver: new Map(),
     lastActiveAtByDriver: new Map(),
     lastActivityByDriver: new Map(),
+    bucketsByThread: new Map(),
+    metaByThread: new Map(),
+    lastActivityByThread: new Map(),
   };
+}
+
+export function upsertThreadMeterMeta(
+  state: OutputMeterSampleState,
+  meta: OutputMeterThreadMeta,
+): void {
+  state.metaByThread.set(meta.threadKey, meta);
 }
 
 export function recordDriverTokens(
@@ -168,7 +218,31 @@ export function recordDriverTokens(
   pruneOldBuckets(state, bucketIndex);
 }
 
-export function pruneOldBuckets(state: OutputMeterSampleState, currentBucketIndex: number): void {
+export function recordThreadTokens(
+  state: OutputMeterSampleState,
+  meta: OutputMeterThreadMeta,
+  tokens: number,
+  nowMs: number,
+  activityKind: "thinking" | "output" = "output",
+): void {
+  state.metaByThread.set(meta.threadKey, meta);
+  if (!Number.isFinite(tokens) || tokens <= 0) return;
+  const bucketIndex = Math.floor(nowMs / OUTPUT_METER_BUCKET_MS);
+  let threadBuckets = state.bucketsByThread.get(meta.threadKey);
+  if (!threadBuckets) {
+    threadBuckets = new Map();
+    state.bucketsByThread.set(meta.threadKey, threadBuckets);
+  }
+  threadBuckets.set(bucketIndex, (threadBuckets.get(bucketIndex) ?? 0) + tokens);
+  state.lastActivityByThread.set(meta.threadKey, { kind: activityKind, atMs: nowMs });
+  recordDriverTokens(state, meta.driverKind, tokens, nowMs, activityKind);
+}
+
+export function pruneOldBuckets(
+  state: OutputMeterSampleState,
+  currentBucketIndex: number,
+  activeThreadKeys?: ReadonlySet<string>,
+): void {
   const minKeepBucket =
     currentBucketIndex - OUTPUT_METER_BUCKET_COUNT - SMOOTHING_WEIGHTS.length - 1;
   for (const [driver, buckets] of state.bucketsByDriver) {
@@ -179,6 +253,20 @@ export function pruneOldBuckets(state: OutputMeterSampleState, currentBucketInde
     }
     if (buckets.size === 0) {
       state.bucketsByDriver.delete(driver);
+    }
+  }
+  for (const [threadKey, buckets] of state.bucketsByThread) {
+    for (const bucketIndex of buckets.keys()) {
+      if (bucketIndex < minKeepBucket) {
+        buckets.delete(bucketIndex);
+      }
+    }
+    if (buckets.size === 0) {
+      state.bucketsByThread.delete(threadKey);
+      if (activeThreadKeys && !activeThreadKeys.has(threadKey)) {
+        state.metaByThread.delete(threadKey);
+        state.lastActivityByThread.delete(threadKey);
+      }
     }
   }
 }
@@ -203,14 +291,27 @@ export function formatCompactTokenCount(tokens: number): string {
   return `${(rounded / 1_000_000).toFixed(1)}M`;
 }
 
+function smoothedRateAtBucket(
+  buckets: ReadonlyMap<number, number> | undefined,
+  bucketIndex: number,
+): number {
+  if (!buckets) return 0;
+  let smoothed = 0;
+  for (let offset = 0; offset < SMOOTHING_WEIGHTS.length; offset += 1) {
+    smoothed += (buckets.get(bucketIndex - offset) ?? 0) * SMOOTHING_WEIGHTS[offset]!;
+  }
+  return smoothed / (OUTPUT_METER_BUCKET_MS / 1_000);
+}
+
 export function buildOutputMeterSnapshot(
   state: OutputMeterSampleState,
   nowMs: number,
   pinnedDrivers: ReadonlyArray<ProviderDriverKind> = [],
+  activeThreadKeys?: ReadonlySet<string>,
 ): OutputMeterSnapshot {
   const currentBucket = Math.floor(nowMs / OUTPUT_METER_BUCKET_MS);
   const bucketOriginMs = currentBucket * OUTPUT_METER_BUCKET_MS;
-  pruneOldBuckets(state, currentBucket);
+  pruneOldBuckets(state, currentBucket, activeThreadKeys);
   // Include 1 extra leading bucket on the left so sub-bucket horizontal glide never reveals a gap.
   const windowStartBucket = currentBucket - OUTPUT_METER_BUCKET_COUNT + 1;
   const plotStartBucket = windowStartBucket - 1;
@@ -234,12 +335,7 @@ export function buildOutputMeterSnapshot(
       if (index >= windowStartBucket) {
         driverTotal += raw;
       }
-
-      let smoothedBucketTokens = 0;
-      for (let offset = 0; offset < SMOOTHING_WEIGHTS.length; offset += 1) {
-        smoothedBucketTokens += (buckets?.get(index - offset) ?? 0) * SMOOTHING_WEIGHTS[offset]!;
-      }
-      const tokPerSec = smoothedBucketTokens / (OUTPUT_METER_BUCKET_MS / 1_000);
+      const tokPerSec = smoothedRateAtBucket(buckets, index);
       if (index >= windowStartBucket && tokPerSec > peakRate) {
         peakRate = tokPerSec;
       }
@@ -277,6 +373,66 @@ export function buildOutputMeterSnapshot(
     return left.driverKind.localeCompare(right.driverKind);
   });
 
+  // Build per-thread live metrics and per-driver clickable breakdown.
+  const threadMetricsByKey = new Map<string, LiveThreadMeterMetrics>();
+  const threadsByDriverMutable = new Map<ProviderDriverKind, LiveThreadMeterMetrics[]>();
+
+  for (const [threadKey, meta] of state.metaByThread) {
+    const buckets = state.bucketsByThread.get(threadKey);
+    let threadTotal = 0;
+    if (buckets) {
+      for (const [bucketIndex, count] of buckets) {
+        if (bucketIndex >= windowStartBucket && bucketIndex <= currentBucket) {
+          threadTotal += count;
+        }
+      }
+    }
+    const currentTokPerSec = Math.round(smoothedRateAtBucket(buckets, currentBucket));
+    const isActiveThread = activeThreadKeys?.has(threadKey) ?? false;
+    if (threadTotal <= 0 && !isActiveThread && meta.contextWindow === null) {
+      continue;
+    }
+    const lastActivity = state.lastActivityByThread.get(threadKey);
+    const activity: OutputMeterActivity =
+      currentTokPerSec <= 0
+        ? "idle"
+        : lastActivity &&
+            lastActivity.kind === "thinking" &&
+            nowMs - lastActivity.atMs <= THINKING_FRESHNESS_MS
+          ? "thinking"
+          : "output";
+
+    const metric: LiveThreadMeterMetrics = {
+      threadKey,
+      threadRef: meta.threadRef,
+      title: meta.title,
+      driverKind: meta.driverKind,
+      currentTokPerSec,
+      totalTokensInWindow: Math.round(threadTotal),
+      activity,
+      contextWindow: meta.contextWindow,
+    };
+    threadMetricsByKey.set(threadKey, metric);
+
+    if (threadTotal > 0 || isActiveThread) {
+      const bucket = threadsByDriverMutable.get(meta.driverKind) ?? [];
+      bucket.push(metric);
+      threadsByDriverMutable.set(meta.driverKind, bucket);
+    }
+  }
+
+  for (const list of threadsByDriverMutable.values()) {
+    list.sort((left, right) => {
+      if (right.currentTokPerSec !== left.currentTokPerSec) {
+        return right.currentTokPerSec - left.currentTokPerSec;
+      }
+      if (right.totalTokensInWindow !== left.totalTokensInWindow) {
+        return right.totalTokensInWindow - left.totalTokensInWindow;
+      }
+      return left.title.localeCompare(right.title);
+    });
+  }
+
   return {
     nowMs,
     bucketOriginMs,
@@ -284,6 +440,8 @@ export function buildOutputMeterSnapshot(
     peakTokPerSec: Math.round(peakRate),
     scaleMax: computeNiceScaleMax(peakRate),
     series,
+    threadMetricsByKey,
+    threadsByDriver: threadsByDriverMutable,
   };
 }
 
@@ -456,5 +614,60 @@ export function extractProjectionOutputTotals(
     outputTokens: Math.round(outputChars / CHARS_PER_TOKEN),
     reportedTokens,
     reportedReasoningTokens,
+  };
+}
+
+/** Extracts the active context-window fullness (`usedTokens / maxTokens`) from a live projection. */
+export function extractProjectionContextWindow(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads" | "providerTurns">,
+): ThreadContextWindowUsage | null {
+  const activeProviderThreadId = projection.thread.activeProviderThreadId;
+  const providerThread =
+    activeProviderThreadId === null
+      ? projection.providerThreads[projection.providerThreads.length - 1]
+      : projection.providerThreads.find((thread) => thread.id === activeProviderThreadId);
+
+  let latestUsed: number | null = null;
+  let latestMax: number | null = null;
+  let latestOrdinal = -1;
+
+  for (const turn of projection.providerTurns) {
+    if (providerThread !== undefined && turn.providerThreadId !== providerThread.id) continue;
+    const usage = turn.tokenUsage;
+    if (!usage) continue;
+    if (turn.ordinal >= latestOrdinal && Number.isFinite(usage.usedTokens)) {
+      latestOrdinal = turn.ordinal;
+      latestUsed = Math.max(0, usage.usedTokens);
+      latestMax =
+        typeof usage.maxTokens === "number" &&
+        Number.isFinite(usage.maxTokens) &&
+        usage.maxTokens > 0
+          ? usage.maxTokens
+          : latestMax;
+    }
+  }
+
+  const fallbackUsage = providerThread?.contextUsage;
+  if (latestUsed === null && fallbackUsage && Number.isFinite(fallbackUsage.usedTokens)) {
+    latestUsed = Math.max(0, fallbackUsage.usedTokens);
+  }
+  if (
+    latestMax === null &&
+    fallbackUsage &&
+    typeof fallbackUsage.maxTokens === "number" &&
+    Number.isFinite(fallbackUsage.maxTokens) &&
+    fallbackUsage.maxTokens > 0
+  ) {
+    latestMax = fallbackUsage.maxTokens;
+  }
+
+  if (latestUsed === null || latestMax === null || latestMax <= 0) {
+    return null;
+  }
+
+  return {
+    usedTokens: Math.round(latestUsed),
+    maxTokens: Math.round(latestMax),
+    usedPercentage: Math.min(100, Math.round((latestUsed / latestMax) * 100)),
   };
 }

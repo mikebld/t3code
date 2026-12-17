@@ -1,8 +1,16 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { isDelegatedAppThread } from "@t3tools/contracts";
 
 export type LiveAgentPriority = "approval" | "input" | "working";
+export type AttentionQueueKind = "approval" | "input" | "unseen";
+
+export interface AttentionQueueEntry {
+  readonly thread: EnvironmentThreadShell;
+  readonly threadKey: string;
+  readonly kind: AttentionQueueKind;
+}
 
 export interface LiveAgentEntry {
   readonly thread: EnvironmentThreadShell;
@@ -348,6 +356,56 @@ export function buildLiveAgentsModel(
     attentionCount,
     subagentAttentionCount,
   };
+}
+
+const ATTENTION_RANK: Record<AttentionQueueKind, number> = {
+  approval: 0,
+  input: 1,
+  unseen: 2,
+};
+
+export function selectAttentionQueue(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): readonly AttentionQueueEntry[] {
+  const entries: Array<AttentionQueueEntry & { readonly updatedAt: string }> = [];
+  for (const thread of threads) {
+    if (thread.archivedAt != null || thread.deletedAt != null) continue;
+    const priority = classifyLiveAgentPriority(thread);
+    let kind: AttentionQueueKind | null = null;
+    if (priority === "approval") {
+      kind = "approval";
+    } else if (priority === "input") {
+      kind = "input";
+    } else if (!isSubagentLiveThread(thread) && hasUnseenCompletion(thread)) {
+      kind = "unseen";
+    }
+    if (kind === null) continue;
+    entries.push({
+      thread,
+      threadKey: scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      kind,
+      updatedAt: thread.updatedAt ?? "",
+    });
+  }
+
+  entries.sort((left, right) => {
+    const rankDiff = ATTENTION_RANK[left.kind] - ATTENTION_RANK[right.kind];
+    if (rankDiff !== 0) return rankDiff;
+    return right.updatedAt.localeCompare(left.updatedAt);
+  });
+
+  return entries.map(({ updatedAt: _u, ...entry }) => entry);
+}
+
+export function pickNextAttentionTarget(
+  queue: ReadonlyArray<AttentionQueueEntry>,
+  currentThreadKey: string | null,
+): AttentionQueueEntry | null {
+  if (queue.length === 0) return null;
+  if (currentThreadKey === null) return queue[0]!;
+  const currentIndex = queue.findIndex((entry) => entry.threadKey === currentThreadKey);
+  if (currentIndex < 0) return queue[0]!;
+  return queue[(currentIndex + 1) % queue.length]!;
 }
 
 const AUTO_MINIMIZE_SCROLL_TOP_PX = 40;

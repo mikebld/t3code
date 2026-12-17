@@ -1,4 +1,10 @@
-import { ProviderDriverKind, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ThreadId,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,11 +13,13 @@ import {
   computeNiceScaleMax,
   createOutputMeterState,
   createThreadOutputAccumulator,
+  extractProjectionContextWindow,
   extractProjectionOutputTotals,
   formatCompactTokenCount,
   OUTPUT_METER_BUCKET_COUNT,
   reconcileThreadOutputSample,
   recordDriverTokens,
+  recordThreadTokens,
 } from "./agentOutputMeter.logic";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
@@ -148,5 +156,67 @@ describe("agentOutputMeter.logic", () => {
       expect(y).toBeGreaterThanOrEqual(12);
       expect(y).toBeLessThanOrEqual(60);
     }
+  });
+
+  it("tracks per-thread tok/s, context window percent, and per-driver thread breakdown", () => {
+    const state = createOutputMeterState();
+    const envId = EnvironmentId.make("env-1");
+    const refA = scopeThreadRef(envId, ThreadId.make("t-a"));
+    const refB = scopeThreadRef(envId, ThreadId.make("t-b"));
+    const baseMs = 2_000_000;
+
+    recordThreadTokens(
+      state,
+      {
+        threadKey: "env-1:t-a",
+        threadRef: refA,
+        title: "PR review",
+        driverKind: ANTIGRAVITY,
+        contextWindow: { usedTokens: 150_000, maxTokens: 200_000, usedPercentage: 75 },
+      },
+      100,
+      baseMs,
+      "output",
+    );
+    recordThreadTokens(
+      state,
+      {
+        threadKey: "env-1:t-b",
+        threadRef: refB,
+        title: "Custom frontend",
+        driverKind: ANTIGRAVITY,
+        contextWindow: { usedTokens: 40_000, maxTokens: 200_000, usedPercentage: 20 },
+      },
+      40,
+      baseMs,
+      "thinking",
+    );
+
+    const snap = buildOutputMeterSnapshot(
+      state,
+      baseMs,
+      [ANTIGRAVITY],
+      new Set(["env-1:t-a", "env-1:t-b"]),
+    );
+    const breakdown = snap.threadsByDriver.get(ANTIGRAVITY) ?? [];
+    expect(breakdown.map((t) => t.title)).toEqual(["PR review", "Custom frontend"]);
+    expect(snap.threadMetricsByKey.get("env-1:t-a")?.contextWindow?.usedPercentage).toBe(75);
+    expect(snap.threadMetricsByKey.get("env-1:t-b")?.activity).toBe("thinking");
+
+    const ctx = extractProjectionContextWindow({
+      thread: { activeProviderThreadId: "pt-1" },
+      providerThreads: [{ id: "pt-1", contextUsage: { usedTokens: 50_000, maxTokens: 200_000 } }],
+      providerTurns: [
+        {
+          providerThreadId: "pt-1",
+          ordinal: 2,
+          tokenUsage: { usedTokens: 160_000, maxTokens: 200_000 },
+        },
+      ],
+    } as unknown as Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "providerThreads" | "providerTurns"
+    >);
+    expect(ctx).toEqual({ usedTokens: 160_000, maxTokens: 200_000, usedPercentage: 80 });
   });
 });

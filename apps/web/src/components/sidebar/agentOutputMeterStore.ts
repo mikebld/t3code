@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import {
@@ -17,11 +17,13 @@ import {
   buildOutputMeterSnapshot,
   createOutputMeterState,
   createThreadOutputAccumulator,
+  extractProjectionContextWindow,
   extractProjectionOutputTotals,
   OUTPUT_METER_BUCKET_MS,
   OUTPUT_METER_WINDOW_MS,
   reconcileThreadOutputSample,
-  recordDriverTokens,
+  recordThreadTokens,
+  upsertThreadMeterMeta,
   type OutputMeterSnapshot,
   type ThreadOutputAccumulator,
 } from "./agentOutputMeter.logic";
@@ -34,6 +36,7 @@ interface WatchedThreadEntry {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: EnvironmentThreadShell["id"];
+  title: string;
   instanceId: ProviderInstanceId;
   readonly accumulator: ThreadOutputAccumulator;
   stoppedAt: number | null;
@@ -96,6 +99,7 @@ function inferDriverKind(
 function isThreadStreamingCandidate(thread: EnvironmentThreadShell): boolean {
   if (thread.archivedAt != null || thread.deletedAt != null) return false;
   if (thread.remoteWorking) return true;
+  if (thread.hasPendingApprovals || thread.hasPendingUserInput) return true;
   const status = thread.runtime?.status;
   return (
     status === "running" ||
@@ -119,7 +123,6 @@ function collectPinnedDrivers(): ProviderDriverKind[] {
     }
   }
 
-  // If no active drivers have recorded tokens yet, pin up to 3 enabled primary providers so the meter isn't blank.
   if (pinned.length === 0 && sampleState.bucketsByDriver.size === 0) {
     const primaryProviders = appAtomRegistry.get(primaryServerProvidersAtom);
     for (const provider of primaryProviders) {
@@ -135,8 +138,23 @@ function collectPinnedDrivers(): ProviderDriverKind[] {
   return pinned;
 }
 
+function activeWatchedThreadKeys(): Set<string> {
+  const keys = new Set<string>();
+  for (const [key, entry] of watchedThreads) {
+    if (entry.stoppedAt === null) {
+      keys.add(key);
+    }
+  }
+  return keys;
+}
+
 function rebuildView(nowMs = Date.now()): AgentOutputMeterViewState {
-  const snapshot = buildOutputMeterSnapshot(sampleState, nowMs, collectPinnedDrivers());
+  const snapshot = buildOutputMeterSnapshot(
+    sampleState,
+    nowMs,
+    collectPinnedDrivers(),
+    activeWatchedThreadKeys(),
+  );
   const hasLiveOutput = snapshot.series.some((entry) => entry.currentTokPerSec > 0);
   cachedView = {
     isOpen,
@@ -196,18 +214,22 @@ function pruneStoppedWatches(nowMs: number): void {
 function watchThread(thread: EnvironmentThreadShell): void {
   const key = scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id });
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const title = thread.title.trim() || "Thread";
   const existing = watchedThreads.get(key);
   if (existing) {
     existing.instanceId = instanceId;
+    existing.title = title;
     existing.stoppedAt = null;
     return;
   }
 
   const stateAtom = environmentThreadStateAtom(thread.environmentId, thread.id);
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const entry: WatchedThreadEntry = {
     key,
     environmentId: thread.environmentId,
     threadId: thread.id,
+    title,
     instanceId,
     accumulator: createThreadOutputAccumulator(),
     stoppedAt: null,
@@ -218,15 +240,36 @@ function watchThread(thread: EnvironmentThreadShell): void {
     if (!AsyncResult.isSuccess(result) || Option.isNone(result.value.data)) return;
     const projection = result.value.data.value;
     const sample = extractProjectionOutputTotals(projection);
-    const delta = reconcileThreadOutputSample(entry.accumulator, sample);
-    if (delta.total <= 0) return;
-
-    const nowMs = Date.now();
+    const contextWindow = extractProjectionContextWindow(projection);
     const activeInstanceId = projection.thread.modelSelection.instanceId ?? entry.instanceId;
     const driverKind = inferDriverKind(entry.environmentId, activeInstanceId);
+    const meta = {
+      threadKey: entry.key,
+      threadRef,
+      title: projection.thread.title.trim() || entry.title,
+      driverKind,
+      contextWindow,
+    };
+
+    const delta = reconcileThreadOutputSample(entry.accumulator, sample);
+    if (delta.total <= 0) {
+      const prevMeta = sampleState.metaByThread.get(entry.key);
+      const contextChanged =
+        prevMeta?.contextWindow?.usedPercentage !== contextWindow?.usedPercentage ||
+        prevMeta?.contextWindow?.usedTokens !== contextWindow?.usedTokens ||
+        prevMeta?.title !== meta.title ||
+        prevMeta?.driverKind !== meta.driverKind;
+      upsertThreadMeterMeta(sampleState, meta);
+      if (contextChanged) {
+        emit();
+      }
+      return;
+    }
+
+    const nowMs = Date.now();
     const activityKind =
       delta.reasoning > 0 && delta.reasoning >= delta.total / 2 ? "thinking" : "output";
-    recordDriverTokens(sampleState, driverKind, delta.total, nowMs, activityKind);
+    recordThreadTokens(sampleState, meta, delta.total, nowMs, activityKind);
     lastTokenAtMs = nowMs;
     syncTicker();
     emit();

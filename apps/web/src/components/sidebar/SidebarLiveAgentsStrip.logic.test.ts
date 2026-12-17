@@ -5,7 +5,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildLiveAgentsModel,
   classifyLiveAgentPriority,
+  pickNextAttentionTarget,
   resolveLiveStripAutoMinimized,
+  selectAttentionQueue,
   selectLiveAgentThreads,
 } from "./SidebarLiveAgentsStrip.logic";
 
@@ -230,5 +232,29 @@ describe("SidebarLiveAgentsStrip.logic", () => {
         clientHeight: 600,
       }),
     ).toBe(false);
+  });
+
+  it("orders attention queue by approval, input, then unseen finished and cycles cleanly", () => {
+    const unseen = mockThread("unseen-1", {
+      lastVisitedAt: "2026-12-09T09:00:00.000Z",
+      latestRun: {
+        status: "completed",
+        completedAt: "2026-12-09T10:30:00.000Z",
+      } as EnvironmentThreadShell["latestRun"],
+    });
+    const input = mockThread("input-1", { hasPendingUserInput: true });
+    const approval = mockThread("approval-1", { hasPendingApprovals: true });
+    const idle = mockThread("idle-1");
+
+    const queue = selectAttentionQueue([idle, unseen, input, approval]);
+    expect(queue.map((entry) => [entry.thread.id, entry.kind])).toEqual([
+      ["approval-1", "approval"],
+      ["input-1", "input"],
+      ["unseen-1", "unseen"],
+    ]);
+
+    expect(pickNextAttentionTarget(queue, null)?.thread.id).toBe("approval-1");
+    expect(pickNextAttentionTarget(queue, queue[0]!.threadKey)?.thread.id).toBe("input-1");
+    expect(pickNextAttentionTarget(queue, queue[2]!.threadKey)?.thread.id).toBe("approval-1");
   });
 });
