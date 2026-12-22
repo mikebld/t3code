@@ -21,9 +21,7 @@ import {
   XIcon,
 } from "lucide-react";
 import {
-  lazy,
   memo,
-  Suspense,
   useEffect,
   useEffectEvent,
   useRef,
@@ -75,13 +73,12 @@ import {
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { SPLIT_WORKSPACE_ATTRIBUTE, THREAD_CONTEXT_DROP_EVENT } from "./chat/threadContextDrag";
+import ChatView from "./ChatView";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadRouteView, useOpenThreadFamily } from "./ThreadRouteView";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { SidebarInset } from "./ui/sidebar";
-
-const ChatView = lazy(() => import("./ChatView"));
 
 function paneOrder(index: number): number {
   return index * 3 + 1;
@@ -423,15 +420,13 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
         <BackgroundThreadContext value>
           <HiddenThreadContext value={background}>
             <ComposerHandleContext value={null}>
-              <Suspense fallback={null}>
-                <ChatView
-                  key={scopedThreadKey(threadRef)}
-                  environmentId={threadRef.environmentId}
-                  threadId={threadRef.threadId}
-                  routeKind="server"
-                  embedded={panel}
-                />
-              </Suspense>
+              <ChatView
+                key={scopedThreadKey(threadRef)}
+                environmentId={threadRef.environmentId}
+                threadId={threadRef.threadId}
+                routeKind="server"
+                embedded={panel}
+              />
             </ComposerHandleContext>
           </HiddenThreadContext>
         </BackgroundThreadContext>
