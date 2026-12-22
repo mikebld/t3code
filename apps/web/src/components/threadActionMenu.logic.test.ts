@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import type { ContextMenuItem } from "@t3tools/contracts";
+
+import {
+  buildSidebarThreadMenuItems,
+  buildThreadActionMenuItems,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -77,20 +82,24 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+});
 
+describe("buildSidebarThreadMenuItems", () => {
   it("offers Open in split or Close split as a read-only action when allowed", () => {
-    const openItems = buildThreadActionMenuItems({
+    const openItems = buildSidebarThreadMenuItems({
       ...baseState,
+      confirmsDelete: false,
       canOperate: false,
       canSplit: true,
       isSplitWithActive: false,
     });
     const openSplit = openItems.find((item) => item.id === "split");
-    expect(openSplit).toMatchObject({ id: "split", label: "Open in split", icon: "columns-2" });
+    expect(openSplit).toMatchObject({ id: "split", label: "Open in split" });
     expect(openSplit?.disabled).toBeUndefined();
 
-    const closeItems = buildThreadActionMenuItems({
+    const closeItems = buildSidebarThreadMenuItems({
       ...baseState,
+      confirmsDelete: false,
       canOperate: false,
       canSplit: true,
       isSplitWithActive: true,
@@ -98,18 +107,47 @@ describe("buildThreadActionMenuItems", () => {
     expect(closeItems.find((item) => item.id === "split")).toMatchObject({
       id: "split",
       label: "Remove from split",
-      icon: "columns-2",
     });
 
-    const newSplitItems = buildThreadActionMenuItems({
+    const newSplitItems = buildSidebarThreadMenuItems({
       ...baseState,
+      confirmsDelete: false,
       canOperate: false,
       canNewThreadInSplit: true,
     });
     expect(newSplitItems.find((item) => item.id === "new-thread-in-split")).toMatchObject({
       id: "new-thread-in-split",
       label: "New thread in split",
-      icon: "columns-2",
     });
+  });
+
+  it("keeps guest sharing, copying and triage open to read-only clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: true,
+      grouped: false,
+      branch: "main",
+      canShareWithGuest: true,
+      canContinueElsewhere: true,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
+      list.flatMap((item) => [
+        ...(item.disabled ? [item.id] : []),
+        ...disabled(item.children ?? []),
+      ]);
+    expect(disabled(items)).toEqual([
+      "pin",
+      "rename",
+      "regenerate-title",
+      "organize",
+      "group",
+      "move-workspace",
+      "continue-elsewhere",
+      "archive",
+      "delete",
+    ]);
   });
 });

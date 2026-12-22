@@ -5,6 +5,7 @@ import {
   type HostPressureHide,
   HostPressureDismissals,
   hideHostPressure,
+  macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
@@ -16,21 +17,24 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, plural, part } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   ActivityIcon,
+  CalendarClockIcon,
+  CircleCheckIcon,
+  ClockIcon,
   CpuIcon,
   HardDriveIcon,
   MemoryStickIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { memo } from "react";
+import { memo, useId } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
-import { useServerConfigs, useThreadShell } from "../../state/entities";
+import { useServerConfigs, useQuietThreadShell } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
@@ -56,6 +60,7 @@ const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
 /** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const gt = useGT();
+  const dismissLabelId = useId();
   const configs = useServerConfigs();
   const pressures = useAtomValue(environmentHostPressureAtom);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -79,7 +84,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
     only !== null && singleSummary?.topCulprit?.threadId != null
       ? scopeThreadRef(only.environmentId, singleSummary.topCulprit.threadId)
       : null;
-  const topCulpritThread = useThreadShell(topCulpritThreadRef);
+  const topCulpritThread = useQuietThreadShell(topCulpritThreadRef);
 
   if (strained.length === 0) return null;
 
@@ -176,7 +181,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           </Button>
         </span>
       </div>
-      <PopoverPopup side="top" align="start" padding="compact">
+      <PopoverPopup side="top" align="start" padding="compact" width="md">
         {only === null ? (
           <MachinesDetails strained={strained} />
         ) : (
@@ -189,21 +194,36 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <AgentList environmentId={only.environmentId} pressure={only.pressure} />
           </>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs">
-          <span className="text-muted-foreground">
+        <div
+          role="group"
+          aria-labelledby={dismissLabelId}
+          className="mt-3 border-t border-border/60 pt-2"
+        >
+          <p id={dismissLabelId} className="text-xs text-muted-foreground">
             <T>Dismiss notice</T>
-          </span>
-          {canHideUntilClear ? (
-            <InlineButton onClick={() => hide("untilClear")}>
-              <T>Until it clears</T>
-            </InlineButton>
-          ) : null}
-          <InlineButton onClick={() => hide("hour")}>
-            <T>For 1 hour</T>
-          </InlineButton>
-          <InlineButton onClick={() => hide("tomorrow")}>
-            <T>Until tomorrow</T>
-          </InlineButton>
+          </p>
+          <div className="-mx-2 mt-1 flex flex-col">
+            {canHideUntilClear ? (
+              <Button variant="ghost" size="compact" onClick={() => hide("untilClear")}>
+                <CircleCheckIcon />
+                <span className="me-auto">
+                  <T>Until it clears</T>
+                </span>
+              </Button>
+            ) : null}
+            <Button variant="ghost" size="compact" onClick={() => hide("hour")}>
+              <ClockIcon />
+              <span className="me-auto">
+                <T>For 1 hour</T>
+              </span>
+            </Button>
+            <Button variant="ghost" size="compact" onClick={() => hide("tomorrow")}>
+              <CalendarClockIcon />
+              <span className="me-auto">
+                <T>Until tomorrow</T>
+              </span>
+            </Button>
+          </div>
         </div>
       </PopoverPopup>
     </Popover>
@@ -357,6 +377,7 @@ function KindExplanations(props: {
   readonly machineName: string | null;
 }) {
   const gt = useGT();
+  const m = useMessages();
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
       <div className="flex items-center gap-2">
@@ -366,10 +387,14 @@ function KindExplanations(props: {
         >
           <HostPressureIcon kind={kind} className="size-3" />
         </span>
-        <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+        <PopoverTitle>
+          <span className="wrap-anywhere">{kindTitle(gt, kind, props.machineName)}</span>
+        </PopoverTitle>
       </div>
       <p className="mt-1.5 max-w-64 text-2xs leading-relaxed text-muted-foreground">
-        {kindExplanation(gt, kind, props.pressure)}
+        {kind === "memory" && props.pressure?.macOSMemory
+          ? m(macOSMemoryMessage(props.pressure.macOSMemory, formatBytes))
+          : kindExplanation(gt, kind, props.pressure)}
       </p>
     </div>
   ));
@@ -378,6 +403,7 @@ function KindExplanations(props: {
 /** Each problem is explained once; each machine then lists its own problems and agents. */
 function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
   const gt = useGT();
+  const m = useMessages();
   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
     props.strained.some((entry) => entry.kinds.includes(kind)),
   );
@@ -397,6 +423,11 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
               </span>
             ))}
           </div>
+          {entry.kinds.includes("memory") && entry.pressure.macOSMemory ? (
+            <p className="mt-1 text-2xs text-muted-foreground">
+              {m(macOSMemoryMessage(entry.pressure.macOSMemory, formatBytes))}
+            </p>
+          ) : null}
           <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
         </section>
       ))}
@@ -450,7 +481,7 @@ function HostPressureAgentRow(props: {
   const navigate = useNavigate();
   const threadId = props.agent.threadId;
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
-  const thread = useThreadShell(threadRef);
+  const thread = useQuietThreadShell(threadRef);
   const forceStop = useForceStopThread(props.environmentId);
   const name =
     thread?.title ??
@@ -460,7 +491,7 @@ function HostPressureAgentRow(props: {
       {threadRef === null ? (
         <span className="min-w-0 flex-1 truncate">{name}</span>
       ) : (
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 flex-1 truncate *:max-w-full">
           <InlineButton
             onClick={() =>
               void navigate({
@@ -469,7 +500,7 @@ function HostPressureAgentRow(props: {
               })
             }
           >
-            {name}
+            <span className="truncate">{name}</span>
           </InlineButton>
         </span>
       )}

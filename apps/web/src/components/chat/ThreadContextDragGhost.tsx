@@ -2,6 +2,8 @@ import { useGT } from "gt-react";
 import { Columns2Icon, MessagesSquareIcon } from "lucide-react";
 import { createPortal } from "react-dom";
 
+import { textDirection } from "~/textDirection";
+
 import { useThreadContextDragGhost } from "./threadContextDrag";
 
 export function ThreadContextDragGhost() {
@@ -39,7 +41,9 @@ export function ThreadContextDragGhost() {
       ) : (
         <MessagesSquareIcon className="size-4 shrink-0 text-secondary-label" />
       )}
-      <span className="truncate">{ghost.title}</span>
+      <span className="truncate" dir={textDirection(ghost.title)}>
+        {ghost.title}
+      </span>
       {splitBadge ? (
         <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-2xs font-medium text-primary">
           {splitBadge}

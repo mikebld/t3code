@@ -3,9 +3,7 @@ import type {
   ProviderDriverKind,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
-
-import { m } from "../../i18n/messages";
+import { mSource, msg } from "gt-react";
 
 export const OUTPUT_METER_WINDOW_MS = 60_000;
 export const OUTPUT_METER_BUCKET_MS = 500;
@@ -706,44 +704,46 @@ export function extractProjectionCurrentActivity(
         return null;
       case "command_execution": {
         const cmd = compactLine(item.input, 36);
-        return cmd ? m(msg`Running ${{ cmd }}`) : m(msg`Running command`);
+        return cmd ? mSource(msg`Running ${{ cmd }}`) : mSource(msg`Running command`);
       }
       case "file_change": {
         const name = shortBasename(item.fileName);
-        return name ? m(msg`Editing ${{ name }}`) : m(msg`Editing file`);
+        return name ? mSource(msg`Editing ${{ name }}`) : mSource(msg`Editing file`);
       }
       case "file_search": {
         const pattern = item.pattern ? compactLine(item.pattern, 28) : "";
-        return pattern ? m(msg`Searching ${{ pattern }}`) : m(msg`Searching files`);
+        return pattern ? mSource(msg`Searching ${{ pattern }}`) : mSource(msg`Searching files`);
       }
       case "web_search": {
         const query = item.patterns?.[0] ? compactLine(item.patterns[0], 28) : "";
-        return query ? m(msg`Web: ${{ query }}`) : m(msg`Searching web`);
+        return query ? mSource(msg`Web: ${{ query }}`) : mSource(msg`Searching web`);
       }
       case "dynamic_tool": {
         const name = item.toolName?.trim();
         if (item.viewedImagePath) {
-          return m(msg`Viewing ${{ name: shortBasename(item.viewedImagePath) }}`);
+          return mSource(msg`Viewing ${{ name: shortBasename(item.viewedImagePath) }}`);
         }
-        return name ? m(msg`Tool: ${{ name: compactLine(name, 30) }}`) : m(msg`Running tool`);
+        return name
+          ? mSource(msg`Tool: ${{ name: compactLine(name, 30) }}`)
+          : mSource(msg`Running tool`);
       }
       case "subagent": {
         const summary = item.progress?.trim() || item.prompt.trim();
         const short = compactLine(summary, 32);
-        return short ? m(msg`Agent: ${{ summary: short }}`) : m(msg`Running subagent`);
+        return short ? mSource(msg`Agent: ${{ summary: short }}`) : mSource(msg`Running subagent`);
       }
       case "proposed_plan":
-        return item.streaming ? m(msg`Drafting plan`) : m(msg`Plan ready`);
+        return item.streaming ? mSource(msg`Drafting plan`) : mSource(msg`Plan ready`);
       case "reasoning":
-        if (item.streaming) return m(msg`Thinking`);
+        if (item.streaming) return mSource(msg`Thinking`);
         break;
       case "assistant_message":
-        if (item.streaming) return m(msg`Writing response`);
+        if (item.streaming) return mSource(msg`Writing response`);
         break;
       case "approval_request":
-        return m(msg`Waiting for approval`);
+        return mSource(msg`Waiting for approval`);
       case "user_input_request":
-        return m(msg`Waiting for answer`);
+        return mSource(msg`Waiting for answer`);
       default:
         break;
     }

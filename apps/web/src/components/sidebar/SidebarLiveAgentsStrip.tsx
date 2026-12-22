@@ -263,6 +263,7 @@ const InlineLiveApprovalTray = memo(function InlineLiveApprovalTray({
           {first.responseCapability === "live" ? (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <ComposerPendingApprovalActions
+                environmentId={threadRef.environmentId}
                 requestId={first.requestId}
                 isResponding={respondingId === first.requestId}
                 canRespond
