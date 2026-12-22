@@ -4,6 +4,9 @@ export interface FlipClockParts {
   readonly seconds: string;
   readonly period: "AM" | "PM" | null;
   readonly colonLit: boolean;
+  readonly hourDeg: number;
+  readonly minuteDeg: number;
+  readonly secondDeg: number;
 }
 
 function pad2(value: number): string {
@@ -12,9 +15,14 @@ function pad2(value: number): string {
 
 export function formatFlipClockParts(date: Date, use24Hour: boolean): FlipClockParts {
   const rawHours = date.getHours();
-  const minutes = pad2(date.getMinutes());
-  const seconds = pad2(date.getSeconds());
-  const colonLit = date.getSeconds() % 2 === 0;
+  const rawMinutes = date.getMinutes();
+  const rawSeconds = date.getSeconds();
+  const minutes = pad2(rawMinutes);
+  const seconds = pad2(rawSeconds);
+  const colonLit = rawSeconds % 2 === 0;
+  const hourDeg = ((rawHours % 12) + rawMinutes / 60) * 30;
+  const minuteDeg = (rawMinutes + rawSeconds / 60) * 6;
+  const secondDeg = rawSeconds * 6;
 
   if (use24Hour) {
     return {
@@ -23,6 +31,9 @@ export function formatFlipClockParts(date: Date, use24Hour: boolean): FlipClockP
       seconds,
       period: null,
       colonLit,
+      hourDeg,
+      minuteDeg,
+      secondDeg,
     };
   }
 
@@ -34,6 +45,9 @@ export function formatFlipClockParts(date: Date, use24Hour: boolean): FlipClockP
     seconds,
     period,
     colonLit,
+    hourDeg,
+    minuteDeg,
+    secondDeg,
   };
 }
 

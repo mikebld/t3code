@@ -21,7 +21,6 @@ import rainUrl from "../../assets/weather/rain.jpg";
 import snowUrl from "../../assets/weather/snow.jpg";
 import thunderstormUrl from "../../assets/weather/thunderstorm.jpg";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarFlipClock } from "./SidebarFlipClock";
 import {
   WEATHER_CONDITION_LABEL,
   WEATHER_CONDITIONS,
@@ -105,7 +104,7 @@ export const SidebarWeatherStatusRow = memo(function SidebarWeatherStatusRow() {
   };
 
   return (
-    <div className="relative z-10 flex min-w-0 items-center justify-between gap-2 px-3 pt-0.5 pb-2">
+    <div className="relative z-10 flex min-w-0 items-center px-3 pt-0.5 pb-2">
       <SharedTooltipTrigger
         render={
           <button
@@ -117,7 +116,7 @@ export const SidebarWeatherStatusRow = memo(function SidebarWeatherStatusRow() {
               event.preventDefault();
               setWeatherBackdropOverride(null);
             }}
-            className="group -mx-1.5 inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-white/8 focus-visible:ring-2 focus-visible:ring-inset"
+            className="group -mx-1.5 inline-flex max-w-full cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-white/8 focus-visible:ring-2 focus-visible:ring-inset"
           />
         }
         label={
@@ -154,7 +153,6 @@ export const SidebarWeatherStatusRow = memo(function SidebarWeatherStatusRow() {
           ) : null}
         </span>
       </SharedTooltipTrigger>
-      <SidebarFlipClock />
     </div>
   );
 });

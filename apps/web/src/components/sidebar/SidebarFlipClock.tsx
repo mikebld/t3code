@@ -3,10 +3,12 @@ import { memo, useEffect, useState, type MouseEvent as ReactMouseEvent } from "r
 
 import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuItem } from "../ui/sidebar";
 import { formatFlipClockParts, msUntilNextSecond } from "./SidebarFlipClock.logic";
 
 const SHOW_SECONDS_STORAGE_KEY = "t3code:sidebar-flip-clock-seconds";
 const USE_24H_STORAGE_KEY = "t3code:sidebar-flip-clock-24h";
+const DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
 
 function readStoredBoolean(key: string, fallback: boolean): boolean {
   try {
@@ -27,127 +29,92 @@ function writeStoredBoolean(key: string, value: boolean): void {
   }
 }
 
-const FlipUnitTile = memo(function FlipUnitTile({
-  value,
-  badge,
-  compact = false,
+const RollingDigit = memo(function RollingDigit({
+  char,
+  muted = false,
 }: {
-  readonly value: string;
-  readonly badge?: "AM" | "PM" | null;
-  readonly compact?: boolean;
+  readonly char: string;
+  readonly muted?: boolean;
 }) {
-  const [transition, setTransition] = useState<{
-    readonly current: string;
-    readonly previous: string;
-    readonly flipId: number;
-  }>({
-    current: value,
-    previous: value,
-    flipId: 0,
-  });
-
-  if (value !== transition.current) {
-    setTransition({
-      current: value,
-      previous: transition.current,
-      flipId: transition.flipId + 1,
-    });
-  }
-
-  const handleFlipEnd = () => {
-    setTransition((state) =>
-      state.previous === state.current
-        ? state
-        : { current: state.current, previous: state.current, flipId: state.flipId },
-    );
-  };
-
-  const isFlipping = transition.flipId > 0 && transition.previous !== transition.current;
-  const textClass = compact
-    ? "text-xs font-normal tracking-tight tabular-nums leading-none"
-    : "text-base font-light tracking-tight tabular-nums leading-none";
-  const tileSizeClass = compact ? "h-5 w-5.5" : "h-6.5 w-7";
+  const digit = Number(char);
+  const safeDigit = Number.isInteger(digit) && digit >= 0 && digit <= 9 ? digit : 0;
 
   return (
     <span
+      aria-hidden="true"
       className={cn(
-        "flip-clock-card relative inline-block shrink-0 select-none overflow-hidden rounded-md border border-white/12 bg-black/22 backdrop-blur-md",
-        tileSizeClass,
+        "rolling-clock-window relative inline-flex h-4 w-[1ch] overflow-hidden leading-4",
+        muted ? "text-muted-foreground/70" : "text-sidebar-foreground/85",
       )}
     >
-      {/* Static upper half: reveals the incoming value as the top flap falls away */}
       <span
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-1/2 overflow-hidden bg-gradient-to-b from-white/10 to-transparent"
+        className="rolling-clock-reel flex flex-col items-center"
+        style={{ transform: `translateY(-${safeDigit * 10}%)` }}
       >
-        <span
-          className={cn(
-            "flex h-[200%] w-full items-center justify-center text-white/95 drop-shadow-xs",
-            textClass,
-          )}
-        >
-          {transition.current}
-        </span>
-      </span>
-
-      {/* Static lower half: holds the previous value until the unfolding bottom flap lands */}
-      <span
-        aria-hidden="true"
-        className="absolute inset-x-0 bottom-0 h-1/2 overflow-hidden bg-gradient-to-b from-black/18 to-transparent"
-      >
-        <span
-          className={cn(
-            "flex h-[200%] w-full -translate-y-1/2 items-center justify-center text-white/88 drop-shadow-xs",
-            textClass,
-          )}
-        >
-          {isFlipping ? transition.previous : transition.current}
-        </span>
-      </span>
-
-      {/* Animated falling top flap (previous value) + unfolding bottom flap (current value) */}
-      {isFlipping ? (
-        <span key={transition.flipId} aria-hidden="true" className="pointer-events-none contents">
-          <span className="flip-clock-top-flap absolute inset-x-0 top-0 z-10 h-1/2 overflow-hidden bg-black/55 backdrop-blur-md">
-            <span className="absolute inset-0 bg-gradient-to-b from-white/10 to-transparent" />
-            <span
-              className={cn(
-                "relative flex h-[200%] w-full items-center justify-center text-white/95",
-                textClass,
-              )}
-            >
-              {transition.previous}
-            </span>
+        {DIGITS.map((value) => (
+          <span key={value} className="flex h-4 items-center justify-center leading-4">
+            {value}
           </span>
-          <span
-            onAnimationEnd={handleFlipEnd}
-            className="flip-clock-bottom-flap absolute inset-x-0 bottom-0 z-10 h-1/2 overflow-hidden bg-black/55 backdrop-blur-md"
-          >
-            <span className="absolute inset-0 bg-gradient-to-b from-black/20 to-transparent" />
-            <span
-              className={cn(
-                "relative flex h-[200%] w-full -translate-y-1/2 items-center justify-center text-white/90",
-                textClass,
-              )}
-            >
-              {transition.current}
-            </span>
-          </span>
-        </span>
-      ) : null}
-
-      {/* Delicate center split seam */}
-      <span
-        aria-hidden="true"
-        className="flip-clock-seam pointer-events-none absolute inset-x-0 top-1/2 z-20 h-px -translate-y-1/2 bg-black/38"
-      />
-
-      {badge ? (
-        <span className="pointer-events-none absolute top-0.5 left-0.5 z-20 text-5xs leading-none font-medium text-white/60">
-          {badge}
-        </span>
-      ) : null}
+        ))}
+      </span>
     </span>
+  );
+});
+
+const MicroAnalogDial = memo(function MicroAnalogDial({
+  hourDeg,
+  minuteDeg,
+  secondDeg,
+  showSeconds,
+}: {
+  readonly hourDeg: number;
+  readonly minuteDeg: number;
+  readonly secondDeg: number;
+  readonly showSeconds: boolean;
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 18 18"
+      className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-sidebar-foreground"
+      fill="none"
+    >
+      <circle cx="9" cy="9" r="7.25" stroke="currentColor" strokeWidth="1.4" strokeOpacity="0.65" />
+      <line
+        x1="9"
+        y1="9"
+        x2="9"
+        y2="5.2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        transform={`rotate(${hourDeg.toFixed(1)} 9 9)`}
+      />
+      <line
+        x1="9"
+        y1="9"
+        x2="9"
+        y2="3.8"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+        strokeOpacity="0.9"
+        transform={`rotate(${minuteDeg.toFixed(1)} 9 9)`}
+      />
+      {showSeconds ? (
+        <line
+          x1="9"
+          y1="9.8"
+          x2="9"
+          y2="3.5"
+          stroke="var(--color-info)"
+          strokeWidth="0.95"
+          strokeLinecap="round"
+          transform={`rotate(${secondDeg.toFixed(1)} 9 9)`}
+        />
+      ) : null}
+      <circle cx="9" cy="9" r="1" fill="currentColor" />
+    </svg>
   );
 });
 
@@ -217,50 +184,57 @@ export const SidebarFlipClock = memo(function SidebarFlipClock() {
   };
 
   return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          data-sidebar-flip-clock
-          aria-label={`${dateLabel} ${timeFullLabel}`}
-          onClick={handleClick}
-          onContextMenu={handleContextMenu}
-          className="group -mr-1 inline-flex shrink-0 cursor-pointer flex-col items-end gap-0.5 rounded-lg px-1 py-0.5 transition-colors outline-hidden ring-ring [-webkit-app-region:no-drag] hover:bg-white/8 focus-visible:ring-2 focus-visible:ring-inset"
+    <SidebarMenuItem className="ml-auto shrink-0">
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            data-sidebar-footer-clock
+            aria-label={`${dateLabel} ${timeFullLabel}`}
+            onClick={handleClick}
+            onContextMenu={handleContextMenu}
+            className="group inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-mono text-xs font-medium tabular-nums transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
+          />
+        }
+        label={tooltipLabel}
+        side="top"
+      >
+        <MicroAnalogDial
+          hourDeg={parts.hourDeg}
+          minuteDeg={parts.minuteDeg}
+          secondDeg={parts.secondDeg}
+          showSeconds={showSeconds}
         />
-      }
-      label={tooltipLabel}
-      side="bottom"
-      align="end"
-    >
-      <span className="inline-flex items-center gap-0.5">
-        <FlipUnitTile value={parts.hours} badge={parts.period} />
-        <span
-          aria-hidden="true"
-          className="flex flex-col items-center justify-center gap-0.5 px-px"
-        >
+        <span className="inline-flex items-center">
+          <RollingDigit char={parts.hours[0] ?? "0"} />
+          <RollingDigit char={parts.hours[1] ?? "0"} />
           <span
+            aria-hidden="true"
             className={cn(
-              "size-0.5 rounded-full bg-white transition-opacity duration-300",
-              parts.colonLit ? "opacity-80" : "opacity-25",
+              "px-px text-muted-foreground transition-opacity duration-300",
+              parts.colonLit ? "opacity-85" : "opacity-30",
             )}
-          />
-          <span
-            className={cn(
-              "size-0.5 rounded-full bg-white transition-opacity duration-300",
-              parts.colonLit ? "opacity-80" : "opacity-25",
-            )}
-          />
-        </span>
-        <FlipUnitTile value={parts.minutes} />
-        {showSeconds ? (
-          <span className="ml-0.5 flex items-end self-end">
-            <FlipUnitTile value={parts.seconds} compact />
+          >
+            :
           </span>
-        ) : null}
-      </span>
-      <span className="text-3xs leading-none text-white/55 tabular-nums drop-shadow-xs">
-        {dateLabel}
-      </span>
-    </SharedTooltipTrigger>
+          <RollingDigit char={parts.minutes[0] ?? "0"} />
+          <RollingDigit char={parts.minutes[1] ?? "0"} />
+          {showSeconds ? (
+            <>
+              <span aria-hidden="true" className="px-px text-muted-foreground/55">
+                :
+              </span>
+              <RollingDigit char={parts.seconds[0] ?? "0"} muted />
+              <RollingDigit char={parts.seconds[1] ?? "0"} muted />
+            </>
+          ) : null}
+          {parts.period ? (
+            <span className="ml-1 text-3xs font-normal text-muted-foreground/75">
+              {parts.period}
+            </span>
+          ) : null}
+        </span>
+      </SharedTooltipTrigger>
+    </SidebarMenuItem>
   );
 });

@@ -31,6 +31,7 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarAgentChimesButton } from "./SidebarAgentChimesButton";
 import { SidebarAgentOutputMeter, SidebarAgentOutputToggleItem } from "./SidebarAgentOutputMeter";
+import { SidebarFlipClock } from "./SidebarFlipClock";
 import { SidebarMachineVitalsButton } from "./SidebarMachineVitalsButton";
 import { SidebarProviderLimits, SidebarUsageLimitWarning } from "./SidebarProviderLimits";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -268,6 +269,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <SidebarAgentOutputToggleItem />
           <SidebarMachineVitalsButton />
           <SidebarAgentChimesButton />
+          <SidebarFlipClock />
         </>
       )}
       <SidebarThreadUndoNotice />
