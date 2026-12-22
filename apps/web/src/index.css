@@ -2879,19 +2879,39 @@ code {
 
 /* Rolling odometer footer clock */
 .rolling-clock-window {
+  --rolling-clock-cell-height: 1.25rem;
+  position: relative;
+  display: inline-block;
+  width: 1ch;
+  height: var(--rolling-clock-cell-height);
+  overflow: hidden;
+  vertical-align: middle;
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0%,
-    #000 18%,
-    #000 82%,
+    #000 14%,
+    #000 86%,
     transparent 100%
   );
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
 }
 
 .rolling-clock-reel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: calc(var(--rolling-clock-cell-height) * 10);
   transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
+}
+
+.rolling-clock-cell {
+  display: flex;
+  height: var(--rolling-clock-cell-height);
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

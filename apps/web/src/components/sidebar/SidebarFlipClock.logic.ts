@@ -56,3 +56,10 @@ export function msUntilNextSecond(nowMs: number): number {
   const remainder = nowMs % 1_000;
   return Math.max(20, 1_000 - remainder);
 }
+
+/** CSS transform that scrolls a 0-9 odometer reel to the requested digit slot. */
+export function rollingDigitTransform(char: string): string {
+  const digit = Number(char);
+  const safeDigit = Number.isInteger(digit) && digit >= 0 && digit <= 9 ? digit : 0;
+  return `translateY(calc(${safeDigit} * -1 * var(--rolling-clock-cell-height)))`;
+}

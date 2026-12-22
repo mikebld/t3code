@@ -4,7 +4,11 @@ import { memo, useEffect, useState, type MouseEvent as ReactMouseEvent } from "r
 import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuItem } from "../ui/sidebar";
-import { formatFlipClockParts, msUntilNextSecond } from "./SidebarFlipClock.logic";
+import {
+  formatFlipClockParts,
+  msUntilNextSecond,
+  rollingDigitTransform,
+} from "./SidebarFlipClock.logic";
 
 const SHOW_SECONDS_STORAGE_KEY = "t3code:sidebar-flip-clock-seconds";
 const USE_24H_STORAGE_KEY = "t3code:sidebar-flip-clock-24h";
@@ -36,23 +40,17 @@ const RollingDigit = memo(function RollingDigit({
   readonly char: string;
   readonly muted?: boolean;
 }) {
-  const digit = Number(char);
-  const safeDigit = Number.isInteger(digit) && digit >= 0 && digit <= 9 ? digit : 0;
-
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "rolling-clock-window relative inline-flex h-4 w-[1ch] overflow-hidden leading-4",
-        muted ? "text-muted-foreground/70" : "text-sidebar-foreground/85",
+        "rolling-clock-window",
+        muted ? "text-muted-foreground/80" : "text-sidebar-foreground",
       )}
     >
-      <span
-        className="rolling-clock-reel flex flex-col items-center"
-        style={{ transform: `translateY(-${safeDigit * 10}%)` }}
-      >
+      <span className="rolling-clock-reel" style={{ transform: rollingDigitTransform(char) }}>
         {DIGITS.map((value) => (
-          <span key={value} className="flex h-4 items-center justify-center leading-4">
+          <span key={value} className="rolling-clock-cell">
             {value}
           </span>
         ))}
@@ -211,7 +209,7 @@ export const SidebarFlipClock = memo(function SidebarFlipClock() {
           <span
             aria-hidden="true"
             className={cn(
-              "px-px text-muted-foreground transition-opacity duration-300",
+              "inline-flex h-5 items-center px-px leading-none text-muted-foreground transition-opacity duration-300",
               parts.colonLit ? "opacity-85" : "opacity-30",
             )}
           >
@@ -221,7 +219,10 @@ export const SidebarFlipClock = memo(function SidebarFlipClock() {
           <RollingDigit char={parts.minutes[1] ?? "0"} />
           {showSeconds ? (
             <>
-              <span aria-hidden="true" className="px-px text-muted-foreground/55">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-5 items-center px-px leading-none text-muted-foreground/55"
+              >
                 :
               </span>
               <RollingDigit char={parts.seconds[0] ?? "0"} muted />
