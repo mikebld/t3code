@@ -46,8 +46,9 @@ if ! git rev-parse --verify "${TARGET_REF}^{commit}" >/dev/null 2>&1; then
 fi
 
 lock_before="$(git rev-parse HEAD:pnpm-lock.yaml 2>/dev/null || true)"
-echo "Rebasing $BRANCH onto $TARGET_REF..."
-git rebase "$TARGET_REF"
+echo "Merging $TARGET_REF into $BRANCH..."
+# Merge, not rebase: a rebase replays every custom commit and repeats conflicts already resolved here.
+git -c merge.renameLimit=20000 merge --no-edit "$TARGET_REF"
 lock_after="$(git rev-parse HEAD:pnpm-lock.yaml 2>/dev/null || true)"
 
 if [[ "$lock_before" != "$lock_after" ]]; then
@@ -58,5 +59,5 @@ fi
 echo "Building apps/web/dist..."
 (cd "$REPO_ROOT/apps/web" && vp build)
 
-echo "Done. Custom frontend is rebased onto $TARGET_REF and built at $REPO_ROOT/apps/web/dist."
-echo "Push with: git push --force-with-lease origin $BRANCH"
+echo "Done. $TARGET_REF is merged into the custom frontend and built at $REPO_ROOT/apps/web/dist."
+echo "Push with: git push origin $BRANCH"
