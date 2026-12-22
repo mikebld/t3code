@@ -76,6 +76,8 @@ const PrWatchRow = memo(function PrWatchRow({
     number: candidate.link.number,
   };
   const liveSummary = useSharedPullRequestSummary(candidate.thread.environmentId, prRef);
+  const threadRef = scopeThreadRef(candidate.thread.environmentId, candidate.thread.id);
+  const prefetch = useThreadIntentPrefetch(threadRef);
 
   const state = liveSummary?.state ?? candidate.link.snapshot?.state;
   if (state === "merged" || state === "closed") return null;
@@ -109,9 +111,6 @@ const PrWatchRow = memo(function PrWatchRow({
     candidate.link.snapshot?.title?.trim() ||
     candidate.thread.title.trim() ||
     `PR #${candidate.link.number}`;
-
-  const threadRef = scopeThreadRef(candidate.thread.environmentId, candidate.thread.id);
-  const prefetch = useThreadIntentPrefetch(threadRef);
 
   return (
     <SharedTooltipTrigger
