@@ -1,14 +1,10 @@
 import { useGT } from "gt-react";
-import { memo, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 
-import { cn } from "../../lib/utils";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarMenuItem } from "../ui/sidebar";
-import {
-  formatFlipClockParts,
-  msUntilNextSecond,
-  rollingDigitTransform,
-} from "./SidebarFlipClock.logic";
+import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { formatFlipClockParts, rollingDigitTransform } from "./SidebarFlipClock.logic";
 
 const SHOW_SECONDS_STORAGE_KEY = "t3code:sidebar-flip-clock-seconds";
 const USE_24H_STORAGE_KEY = "t3code:sidebar-flip-clock-24h";
@@ -33,21 +29,9 @@ function writeStoredBoolean(key: string, value: boolean): void {
   }
 }
 
-const RollingDigit = memo(function RollingDigit({
-  char,
-  muted = false,
-}: {
-  readonly char: string;
-  readonly muted?: boolean;
-}) {
+const RollingDigit = memo(function RollingDigit({ char }: { readonly char: string }) {
   return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "rolling-clock-window",
-        muted ? "text-muted-foreground/80" : "text-sidebar-foreground",
-      )}
-    >
+    <span className="rolling-clock-window">
       <span className="rolling-clock-reel" style={{ transform: rollingDigitTransform(char) }}>
         {DIGITS.map((value) => (
           <span key={value} className="rolling-clock-cell">
@@ -59,88 +43,40 @@ const RollingDigit = memo(function RollingDigit({
   );
 });
 
-const MicroAnalogDial = memo(function MicroAnalogDial({
+/** Lucide's clock geometry with live hands, so it matches the neighbouring footer icons. */
+function ClockDialIcon({
   hourDeg,
   minuteDeg,
-  secondDeg,
-  showSeconds,
 }: {
   readonly hourDeg: number;
   readonly minuteDeg: number;
-  readonly secondDeg: number;
-  readonly showSeconds: boolean;
 }) {
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 18 18"
-      className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-sidebar-foreground"
+      viewBox="0 0 24 24"
+      className="lucide"
       fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
     >
-      <circle cx="9" cy="9" r="7.25" stroke="currentColor" strokeWidth="1.4" strokeOpacity="0.65" />
-      <line
-        x1="9"
-        y1="9"
-        x2="9"
-        y2="5.2"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        transform={`rotate(${hourDeg.toFixed(1)} 9 9)`}
-      />
-      <line
-        x1="9"
-        y1="9"
-        x2="9"
-        y2="3.8"
-        stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinecap="round"
-        strokeOpacity="0.9"
-        transform={`rotate(${minuteDeg.toFixed(1)} 9 9)`}
-      />
-      {showSeconds ? (
-        <line
-          x1="9"
-          y1="9.8"
-          x2="9"
-          y2="3.5"
-          stroke="var(--color-info)"
-          strokeWidth="0.95"
-          strokeLinecap="round"
-          transform={`rotate(${secondDeg.toFixed(1)} 9 9)`}
-        />
-      ) : null}
-      <circle cx="9" cy="9" r="1" fill="currentColor" />
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 12V7.5" transform={`rotate(${hourDeg} 12 12)`} />
+      <path d="M12 12V6" transform={`rotate(${minuteDeg} 12 12)`} />
     </svg>
   );
-});
+}
 
 export const SidebarFlipClock = memo(function SidebarFlipClock() {
   const gt = useGT();
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [showSeconds, setShowSeconds] = useState(() =>
     readStoredBoolean(SHOW_SECONDS_STORAGE_KEY, false),
   );
   const [use24Hour, setUse24Hour] = useState(() => readStoredBoolean(USE_24H_STORAGE_KEY, true));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aligns wall-clock updates to the exact second boundary
-  useEffect(() => {
-    let timerId: number | null = null;
-    const scheduleNext = () => {
-      const delay = msUntilNextSecond(Date.now());
-      timerId = window.setTimeout(() => {
-        setNowMs(Date.now());
-        scheduleNext();
-      }, delay);
-    };
-    scheduleNext();
-    return () => {
-      if (timerId !== null) window.clearTimeout(timerId);
-    };
-  }, []);
-
-  const date = new Date(nowMs);
+  const date = new Date(useNowSecond());
   const parts = formatFlipClockParts(date, use24Hour);
 
   const dateLabel = new Intl.DateTimeFormat(undefined, {
@@ -149,11 +85,11 @@ export const SidebarFlipClock = memo(function SidebarFlipClock() {
     day: "numeric",
   }).format(date);
 
-  const timeFullLabel = `${parts.hours}:${parts.minutes}:${parts.seconds}${parts.period ? ` ${parts.period}` : ""}`;
-  const tooltipLabel = `${dateLabel} · ${timeFullLabel} · ${
+  const timeLabel = `${parts.hours}:${parts.minutes}${parts.period ? ` ${parts.period}` : ""}`;
+  const tooltipLabel = `${dateLabel} · ${
     showSeconds
       ? gt`Click to hide seconds, right-click for 12h/24h`
-      : gt`Click for live seconds, right-click for 12h/24h`
+      : gt`Click to show seconds, right-click for 12h/24h`
   }`;
 
   const handleClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -182,58 +118,35 @@ export const SidebarFlipClock = memo(function SidebarFlipClock() {
   };
 
   return (
-    <SidebarMenuItem className="ml-auto shrink-0">
+    // Later items also set ml-auto, which would split the free space and strand the clock mid-row.
+    <SidebarMenuItem className="ml-auto shrink-0 @max-[21rem]/sidebar-utility:hidden @min-[21rem]/sidebar-utility:[&~li]:ml-0">
       <SharedTooltipTrigger
         render={
-          <button
-            type="button"
-            data-sidebar-footer-clock
-            aria-label={`${dateLabel} ${timeFullLabel}`}
+          <SidebarMenuButton
+            aria-label={`${dateLabel} ${timeLabel}`}
             onClick={handleClick}
             onContextMenu={handleContextMenu}
-            className="group inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-mono text-xs font-medium tabular-nums transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
+            size="sm"
           />
         }
         label={tooltipLabel}
         side="top"
       >
-        <MicroAnalogDial
-          hourDeg={parts.hourDeg}
-          minuteDeg={parts.minuteDeg}
-          secondDeg={parts.secondDeg}
-          showSeconds={showSeconds}
-        />
-        <span className="inline-flex items-center">
+        <ClockDialIcon hourDeg={parts.hourDeg} minuteDeg={parts.minuteDeg} />
+        <span aria-hidden="true" className="inline-flex items-center tabular-nums">
           <RollingDigit char={parts.hours[0] ?? "0"} />
           <RollingDigit char={parts.hours[1] ?? "0"} />
-          <span
-            aria-hidden="true"
-            className={cn(
-              "inline-flex h-5 items-center px-px leading-none text-muted-foreground transition-opacity duration-300",
-              parts.colonLit ? "opacity-85" : "opacity-30",
-            )}
-          >
-            :
-          </span>
+          <span>:</span>
           <RollingDigit char={parts.minutes[0] ?? "0"} />
           <RollingDigit char={parts.minutes[1] ?? "0"} />
           {showSeconds ? (
             <>
-              <span
-                aria-hidden="true"
-                className="inline-flex h-5 items-center px-px leading-none text-muted-foreground/55"
-              >
-                :
-              </span>
-              <RollingDigit char={parts.seconds[0] ?? "0"} muted />
-              <RollingDigit char={parts.seconds[1] ?? "0"} muted />
+              <span>:</span>
+              <RollingDigit char={parts.seconds[0] ?? "0"} />
+              <RollingDigit char={parts.seconds[1] ?? "0"} />
             </>
           ) : null}
-          {parts.period ? (
-            <span className="ml-1 text-3xs font-normal text-muted-foreground/75">
-              {parts.period}
-            </span>
-          ) : null}
+          {parts.period ? <span className="ml-1">{parts.period}</span> : null}
         </span>
       </SharedTooltipTrigger>
     </SidebarMenuItem>
