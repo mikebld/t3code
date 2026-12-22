@@ -2876,3 +2876,62 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Split-flap mechanical flip clock animations */
+@keyframes flip-clock-top-fall {
+  0% {
+    transform: rotateX(0deg);
+    filter: brightness(1);
+  }
+  100% {
+    transform: rotateX(-90deg);
+    filter: brightness(0.65);
+  }
+}
+
+@keyframes flip-clock-bottom-unfold {
+  0% {
+    transform: rotateX(90deg);
+    filter: brightness(0.75);
+  }
+  85% {
+    transform: rotateX(-4deg);
+    filter: brightness(1.04);
+  }
+  100% {
+    transform: rotateX(0deg);
+    filter: brightness(1);
+  }
+}
+
+.flip-clock-card {
+  perspective: 220px;
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.flip-clock-seam {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.flip-clock-top-flap {
+  transform-origin: 50% 100%;
+  backface-visibility: hidden;
+  animation: flip-clock-top-fall 250ms cubic-bezier(0.37, 0.01, 0.94, 0.35) forwards;
+}
+
+.flip-clock-bottom-flap {
+  transform-origin: 50% 0%;
+  backface-visibility: hidden;
+  transform: rotateX(90deg);
+  animation: flip-clock-bottom-unfold 270ms cubic-bezier(0.15, 0.45, 0.28, 1) 240ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flip-clock-top-flap,
+  .flip-clock-bottom-flap {
+    animation: none;
+    transform: none;
+  }
+}
