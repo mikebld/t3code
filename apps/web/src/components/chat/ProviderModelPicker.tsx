@@ -25,6 +25,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
+import { ModelLimitLine } from "./ModelLimitLine";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
@@ -345,6 +346,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
       onInstanceModelChange={handleInstanceModelChange}
+      showLimits={props.isComposerOwned === true}
       {...(docked
         ? {
             docked,
@@ -488,7 +490,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         align={props.popupAlign ?? "start"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
-        {...(docked
+        {...(docked || props.isComposerOwned
           ? { side: "top" as const, collisionAvoidance: { side: "shift", align: "shift" } as const }
           : {})}
         className="before:hidden"
@@ -524,6 +526,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         )}
         {props.selectedModels === undefined && !docked ? (
           <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} />
+        ) : null}
+        {props.isComposerOwned && props.selectedModels === undefined ? (
+          <ModelLimitLine
+            environmentId={props.environmentId}
+            instanceId={activeInstanceId}
+            model={selectedModel?.slug ?? props.model}
+          />
         ) : null}
       </PopoverPopup>
     </Popover>

@@ -29,6 +29,8 @@ import {
 } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
+import { limitValueColor } from "./ThreadDetailsUsage";
+import { useModelLimits } from "./useModelLimits";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
@@ -373,8 +375,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
   onAddProvider?: () => void;
+  /** Shows what is left of each model's tightest usage limit. */
+  showLimits?: boolean;
 }) {
   const gt = useGT();
+  const limits = useModelLimits(props.showLimits ? props.environmentId : null);
   const messages = useMessages();
   const locale = useLocale();
   const {
@@ -901,6 +906,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelJumpLabelByKey,
     activeModelKey,
     selectedModelKeySet,
+    limits,
   };
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -1217,6 +1223,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                const limit = limits.read(model.instanceId, model.slug);
                 return (
                   <ModelListRow
                     key={modelKey}
@@ -1242,6 +1249,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     unavailable={model.isUnavailable === true}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
+                    limit={limit?.displayed ?? null}
+                    limitLabel={limit && limits.percentLabel(limit)}
+                    limitClassName={limit?.tone ? limitValueColor(limit.tone) : undefined}
                     onToggleFavorite={toggleFavorite}
                   />
                 );

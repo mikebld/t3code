@@ -5,6 +5,7 @@ import {
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
   isReasoningSelect,
+  isReasoningControl,
 } from "@t3tools/client-runtime/model-traits";
 import {
   type ModelSelection,
@@ -392,7 +393,7 @@ export const ULTRATHINK_IN_BODY_NOTE = msg(
   'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
 );
 
-const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
+export const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
   const {
@@ -446,6 +447,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
               </div>
             ) : null}
             <MenuRadioGroup
+              data-reasoning-options={isReasoningControl(descriptor) || undefined}
               value={traits.selectValue(descriptor)}
               onValueChange={(value) => traits.changeSelect(descriptor, value)}
             >
@@ -482,6 +484,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
               {descriptor.label}
             </div>
             <MenuRadioGroup
+              data-reasoning-options={isReasoningControl(descriptor) || undefined}
               value={descriptor.currentValue === true ? "on" : "off"}
               onValueChange={(value) => traits.changeBoolean(descriptor.id, value === "on")}
             >

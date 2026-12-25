@@ -33,6 +33,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
   unavailable?: boolean;
   jumpLabel?: string | null;
   disabledReason?: string | null;
+  /** What is left (or used) of the model's tightest limit. */
+  limit?: number | null;
+  limitLabel?: string | null;
+  limitClassName?: string | undefined;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
@@ -103,6 +107,15 @@ export const ModelListRow = memo(function ModelListRow(props: {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {props.limit != null ? (
+          <span
+            className={cn("text-xs text-muted-foreground tabular-nums", props.limitClassName)}
+            aria-label={props.limitLabel ?? undefined}
+            role="img"
+          >
+            {props.limit}%
+          </span>
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button
