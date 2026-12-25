@@ -429,7 +429,7 @@ function providerErrorPresentation(
   };
 }
 
-function projectedWorkEntry(
+export function projectedWorkEntry(
   row: OrchestrationV2ProjectedTurnItem,
   resolve: MessageResolver,
   locale?: string,

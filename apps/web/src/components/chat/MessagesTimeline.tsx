@@ -264,6 +264,10 @@ export interface MessagesTimelineHistoryControls {
 interface MessagesTimelineProps {
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
+  /** The approval the composer pill shows, left out here. */
+  composerApprovalId?: PendingApproval["requestId"] | undefined;
+  /** The composer pill shows the working state, so the timeline leaves it out. */
+  composerStatus?: boolean;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
   canOperateThread?: boolean;
   onRespondToApproval?: TimelineRowSharedState["onRespondToApproval"];
@@ -407,6 +411,8 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 const ConversationTimeline = memo(function ConversationTimeline({
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
+  composerApprovalId,
+  composerStatus = false,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
   canOperateThread = false,
   onRespondToApproval,
@@ -756,12 +762,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : paintedExpandedAttemptIds;
 
   const isVisiblePendingApproval = (approval: PendingApproval) =>
-    !heldApprovalRequestIds?.has(approval.requestId);
+    approval.requestId !== composerApprovalId && !heldApprovalRequestIds?.has(approval.requestId);
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
-    timelineEntries,
+    timelineEntries: composerApprovalId
+      ? timelineEntries.filter((entry) => {
+          const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+          return item?.type !== "approval_request" || item.requestId !== composerApprovalId;
+        })
+      : timelineEntries,
+    composerStatus: composerStatus && !isPreparingWorktree,
     pendingApprovalRequestIds,
     latestRun,
     runningRunId,

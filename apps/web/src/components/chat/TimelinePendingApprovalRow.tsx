@@ -7,13 +7,14 @@ import {
 import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
+import { cn } from "~/lib/utils";
 import { type PendingApproval } from "../../session-logic";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
-import { TimelineRowCtx } from "./timelineRowContext";
+import { TimelineRowCtx, type TimelineRowSharedState } from "./timelineRowContext";
 
 const APPROVAL_PRESENTATION = {
   command: {
@@ -26,7 +27,12 @@ const APPROVAL_PRESENTATION = {
   "mcp-elicitation": { label: msg("App access approval"), detailLabel: msg("App access request") },
 } satisfies Record<PendingApproval["requestKind"], { label: string; detailLabel: string | Msg }>;
 
-/** A pending approval as one card: what is asked, the request itself, then the answers. */
+export function approvalTitle(approval: PendingApproval) {
+  return approval.pushHooks
+    ? PUSH_HOOKS_APPROVAL_LABEL
+    : APPROVAL_PRESENTATION[approval.requestKind].label;
+}
+
 export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalRow({
   approval,
 }: {
@@ -34,49 +40,85 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }) {
   const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
     use(TimelineRowCtx);
+  return (
+    <PendingApprovalCard
+      approval={approval}
+      respondingRequestIds={respondingRequestIds}
+      canOperateThread={canOperateThread}
+      onRespondToApproval={onRespondToApproval}
+      activeThreadEnvironmentId={activeThreadEnvironmentId}
+    />
+  );
+});
+
+/** A pending approval as one card: what is asked, the request itself, then the answers. */
+export const PendingApprovalCard = memo(function PendingApprovalCard({
+  approval,
+  respondingRequestIds,
+  canOperateThread,
+  onRespondToApproval,
+  activeThreadEnvironmentId,
+  embedded = false,
+}: {
+  approval: PendingApproval;
+  /** Leaves out the frame and title, for a host that draws its own. */
+  embedded?: boolean;
+} & Pick<
+  TimelineRowSharedState,
+  "respondingRequestIds" | "canOperateThread" | "onRespondToApproval" | "activeThreadEnvironmentId"
+>) {
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
-  const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
+  const label = approvalTitle(approval);
   const canRespond = approval.responseCapability === "live";
   return (
     <div
       role="group"
       aria-label={m(label)}
       data-v2-item-type="approval_request"
-      className="my-1.5 flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/60 bg-card p-3 text-xs"
+      className={cn(
+        "flex min-w-0 flex-col gap-2.5 text-xs",
+        embedded ? "p-0.5" : "my-1.5 rounded-xl border border-border/60 bg-card p-3",
+      )}
     >
-      <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <ShieldIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="min-w-0 text-sm font-medium text-foreground wrap-anywhere">
-              {m(label)}
-            </span>
-            {approval.appName ? (
-              <span className="min-w-0 truncate text-muted-foreground">{approval.appName}</span>
-            ) : null}
+      {embedded && !approval.appName && !approval.fullAccessOverride ? null : (
+        <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            {embedded ? null : (
+              <ShieldIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
+            )}
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              {embedded ? null : (
+                <span className="min-w-0 text-sm font-medium text-foreground wrap-anywhere">
+                  {m(label)}
+                </span>
+              )}
+              {approval.appName ? (
+                <span className="min-w-0 truncate text-muted-foreground">{approval.appName}</span>
+              ) : null}
+            </div>
           </div>
+          {approval.fullAccessOverride ? (
+            <span className="ms-auto">
+              <Popover>
+                <PopoverTrigger openOnHover render={<InlineButton tone="muted" />}>
+                  {m(FULL_ACCESS_OVERRIDE_QUESTION)}
+                </PopoverTrigger>
+                <PopoverPopup
+                  aria-label={m(FULL_ACCESS_OVERRIDE_QUESTION)}
+                  tooltipStyle
+                  side="top"
+                  className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
+                >
+                  {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
+                </PopoverPopup>
+              </Popover>
+            </span>
+          ) : null}
         </div>
-        {approval.fullAccessOverride ? (
-          <span className="ms-auto">
-            <Popover>
-              <PopoverTrigger openOnHover render={<InlineButton tone="muted" />}>
-                {m(FULL_ACCESS_OVERRIDE_QUESTION)}
-              </PopoverTrigger>
-              <PopoverPopup
-                aria-label={m(FULL_ACCESS_OVERRIDE_QUESTION)}
-                tooltipStyle
-                side="top"
-                className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
-              >
-                {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
-              </PopoverPopup>
-            </Popover>
-          </span>
-        ) : null}
-      </div>
+      )}
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
         {pushHooks ? (
           <>

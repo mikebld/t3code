@@ -341,6 +341,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { ComposerActivityPill } from "./chat/ComposerActivityPill";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
@@ -3799,7 +3800,17 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  // The composer pill shows these; without a composer they stay at the end of the timeline.
+  const footerAttention = composerMounted ? null : attentionNow;
+  const footerWork = composerMounted ? null : workNow;
+  const hasThreadNow = footerAttention !== null || footerWork !== null || goalNow !== null;
+  const pillApproval =
+    composerMounted &&
+    activePendingApproval !== null &&
+    pendingUserInputs.length === 0 &&
+    !heldApprovalRequestIds.has(activePendingApproval.requestId)
+      ? activePendingApproval
+      : null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3845,7 +3856,12 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
-        <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
+        <ThreadNow
+          key={routeThreadKey}
+          attention={footerAttention}
+          work={footerWork}
+          goal={goalNow}
+        />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
@@ -4153,6 +4169,8 @@ export default function ChatView(props: ChatViewProps) {
                 <ThreadTimeline
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
+                  composerApprovalId={pillApproval?.requestId}
+                  composerStatus={composerMounted}
                   respondingRequestIds={respondingRequestIds}
                   onRespondToApproval={onRespondToApprovalStable}
                   canOperateThread={canOperateThread}
@@ -4269,7 +4287,7 @@ export default function ChatView(props: ChatViewProps) {
                 />
               </WorkspaceMutationIdContext>
 
-              {showScrollToBottom && !isThreadFindActive && (
+              {!composerMounted && showScrollToBottom && !isThreadFindActive && (
                 <ScrollToEndButton
                   bottom={scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
@@ -4293,7 +4311,7 @@ export default function ChatView(props: ChatViewProps) {
               className={
                 isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
+                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 has-data-reserve-space:pt-10 sm:pt-2 sm:has-data-reserve-space:pt-10"
               }
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
@@ -4319,6 +4337,55 @@ export default function ChatView(props: ChatViewProps) {
                         />
                       </div>
                     </div>
+                  ) : null}
+                  {composerMounted ? (
+                    <ComposerActivityPill
+                      key={routeThreadKey}
+                      environmentId={activeThread.environmentId}
+                      agents={
+                        subagentsSurfaceAvailable
+                          ? {
+                              currentThreadId: activeThread.id,
+                              projection: serverProjection,
+                              shells: childSubagentShells,
+                              reopenedRemoteTaskIds: reopenedRemoteTasks,
+                            }
+                          : null
+                      }
+                      runId={activeRunningTurnId ?? activeActivityRun?.runId ?? null}
+                      approval={
+                        pillApproval && {
+                          approval: pillApproval,
+                          respondingRequestIds,
+                          canOperateThread,
+                          onRespondToApproval: onRespondToApprovalStable,
+                          activeThreadEnvironmentId: activeThread.environmentId,
+                        }
+                      }
+                      attention={attentionNow}
+                      work={workNow}
+                      startup={
+                        providerStartingRun?.providerStartingLabelMsg
+                          ? messages(providerStartingRun.providerStartingLabelMsg)
+                          : null
+                      }
+                      working={isWorking}
+                      compacting={isCompacting}
+                      startedAt={activeWorkStartedAt}
+                      completedAt={
+                        activeLatestRun?.status === "completed" ? activeLatestRun.completedAt : null
+                      }
+                      items={serverVisibleTurnItems}
+                      workspaceRoot={activeWorkspaceRoot}
+                      checkpoints={turnDiffSummaries}
+                      onAgents={addSubagentsSurfaceStable}
+                      onChanges={diffAvailable ? openChangesFromThreadPanelStable : undefined}
+                      scroll={
+                        showScrollToBottom && !isThreadFindActive
+                          ? { summary: scrollToEndSummary, onClick: () => scrollToEnd(true) }
+                          : null
+                      }
+                    />
                   ) : null}
                   <div
                     ref={draftHeroComposerAnchorRef}
@@ -4423,7 +4490,6 @@ export default function ChatView(props: ChatViewProps) {
                                                 : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
-                                scrollToEndShown={showScrollToBottom && !isThreadFindActive}
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS

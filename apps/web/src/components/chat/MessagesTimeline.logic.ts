@@ -1894,6 +1894,8 @@ export function deriveMessagesTimelineRows(
     availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
+    /** The composer pill shows the working state, so the timeline leaves it out. */
+    composerStatus?: boolean;
     revealedMessageId?: MessageId | null;
   },
   resolve: MessageResolver = mSource,
@@ -2248,10 +2250,14 @@ export function deriveMessagesTimelineRows(
     endedRunId !== null &&
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
+  // Running setup rides on the working row, so that row stays while it runs.
+  const composerShowsStatus =
+    input.composerStatus === true && input.worktreeSetup?.phase !== "running";
   const workingRowSuppressed =
     compactionOnlyRunFinished ||
     zenAnswerLanded ||
-    (runningCompactionRunId !== null && activeCompactionRunId === null);
+    (runningCompactionRunId !== null && activeCompactionRunId === null) ||
+    (composerShowsStatus && !workingAgents);
   const appendWorkingRow = () => {
     if (workingRowSuppressed) return;
     nextRows.push({
@@ -2822,7 +2828,8 @@ export function deriveMessagesTimelineRows(
     !setupOwnsWorkingSlot &&
     !hasActiveCompaction &&
     !compactionOnlyRunFinished &&
-    (latestToolFailed || (!hasActivityRow && !input.pendingApprovalRequestIds?.size))
+    (latestToolFailed ||
+      (!composerShowsStatus && !hasActivityRow && !input.pendingApprovalRequestIds?.size))
   ) {
     const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
     if (failedGroupAnchor) {

@@ -680,6 +680,36 @@ describe("deriveMessagesTimelineRows", () => {
     expect(rows.at(-1)).toMatchObject({ kind: "thinking" });
   });
 
+  it("leaves the working state to the composer pill", () => {
+    const input = {
+      timelineEntries: [
+        {
+          id: "user-entry",
+          kind: "message" as const,
+          createdAt: "2026-01-01T00:00:00Z",
+          message: {
+            id: "user" as never,
+            role: "user" as const,
+            text: "go",
+            runId: null,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+            streaming: false,
+          },
+        },
+      ],
+      isWorking: true,
+      activeTurnStartedAt: "2026-01-01T00:00:00Z",
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    };
+    const rowIds = (composerStatus: boolean) =>
+      deriveMessagesTimelineRows({ ...input, composerStatus }).map((row) => row.id);
+
+    expect(rowIds(false)).toEqual(["user-entry", "working-indicator-row", "live-activity-row"]);
+    expect(rowIds(true)).toEqual(["user-entry"]);
+  });
+
   it("does not show Thinking once the provider turn has ended or its reply is streaming", () => {
     const input = {
       timelineEntries: [
