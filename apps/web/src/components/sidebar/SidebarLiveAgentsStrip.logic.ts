@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { isDelegatedAppThread } from "@t3tools/contracts";
+import { isDelegatedAppThread } from "@t3tools/contracts/orchestrationV2";
 
 import { hasFreshUnseenCompletion } from "./unreadExpiry.logic";
 

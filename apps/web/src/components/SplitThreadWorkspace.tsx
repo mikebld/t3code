@@ -9,7 +9,7 @@ import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {

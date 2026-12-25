@@ -1,10 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CALM_HOST_PRESSURE,
-  EnvironmentId,
   type HostPressure,
   type ResourceTelemetryProcess,
-} from "@t3tools/contracts";
-import { DateTime } from "effect";
+} from "@t3tools/contracts/resourceTelemetry";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

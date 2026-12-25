@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import { summarizeHostStorage } from "@t3tools/client-runtime/host-storage";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
   type HostPressureKind,
   type HostPressureLevel,
   type ResourceTelemetryProcessCategory,
-  type ThreadId,
   worstHostPressureLevel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { useGT } from "gt-react";
@@ -38,7 +38,6 @@ import {
 import { serverEnvironment } from "../../state/server";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { summarizeHostStorage } from "../chat/ThreadDetailsMachineLoad.logic";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";

@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type HostPressure,
   type HostPressureKind,
   type HostPressureLevel,
   type ResourceTelemetryHistoryBucket,
   type ResourceTelemetryProcess,
   worstHostPressureLevel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 
 const PRESSURE_RANK: Record<HostPressureLevel, number> = {
   none: 0,

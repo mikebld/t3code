@@ -1,7 +1,7 @@
 import { useDraggable } from "@dnd-kit/core";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react";
 import { ArrowLeftRightIcon, Columns2Icon, PlusIcon, XIcon } from "lucide-react";
 import { memo } from "react";

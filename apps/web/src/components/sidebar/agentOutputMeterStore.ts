@@ -1,13 +1,10 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import {
-  ProviderDriverKind,
-  type EnvironmentId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useSyncExternalStore } from "react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";

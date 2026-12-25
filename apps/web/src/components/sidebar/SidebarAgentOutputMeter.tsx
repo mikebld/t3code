@@ -1,4 +1,5 @@
-import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatTokens, formatUsd, makeWindow } from "@t3tools/shared/usageFormat";
 import { isModelCostUnknown } from "@t3tools/shared/usageMerge";
@@ -34,7 +35,7 @@ import {
   toggleAgentOutputMeterOpen,
   useAgentOutputMeter,
 } from "./agentOutputMeterStore";
-import { ThreadPrefetchButton } from "./useThreadIntentPrefetch";
+import { ThreadPrefetchButton } from "./ThreadPrefetchButton";
 
 const SVG_WIDTH = 200;
 const SVG_HEIGHT = 76;

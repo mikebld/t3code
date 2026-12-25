@@ -1,7 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
-import { isDelegatedAppThread, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isDelegatedAppThread } from "@t3tools/contracts/orchestrationV2";
 
 import { hasFreshUnseenCompletion } from "./unreadExpiry.logic";
 

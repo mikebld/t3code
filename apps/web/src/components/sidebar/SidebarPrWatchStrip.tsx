@@ -3,7 +3,8 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { PullRequestRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { ArrowUpRightIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";

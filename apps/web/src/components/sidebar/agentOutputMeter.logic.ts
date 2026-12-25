@@ -1,8 +1,6 @@
-import type {
-  OrchestrationV2ThreadProjection,
-  ProviderDriverKind,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { mSource, msg } from "gt-react";
 
 export const OUTPUT_METER_WINDOW_MS = 60_000;

@@ -8,8 +8,8 @@ import type {
   PullRequestMergeability,
   PullRequestReviewDecision,
   PullRequestState,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 
 export type PrWatchSeverity = "failing" | "changes" | "pending" | "ready" | "open";
 

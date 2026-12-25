@@ -16,7 +16,8 @@ import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thr
 import { isCompleteTurnItemRow } from "@t3tools/client-runtime/state/threads";
 import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import type { EnvironmentId, RunId } from "@t3tools/contracts";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react";
 import {
   ActivityIcon,
@@ -35,7 +36,7 @@ import { type ComponentProps, useEffect, useEffectEvent, useRef, useState } from
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { projectedWorkEntry } from "~/session-logic";
-import { useHiddenThreadKeys } from "~/state/entities";
+import { useHiddenThreadKeys, useQuietThreadVisibleTurnItems } from "~/state/entities";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { AgentElapsed } from "./AgentElapsed";
@@ -69,7 +70,8 @@ export interface ComposerActivityPillProps {
   compacting: boolean;
   startedAt: string | null;
   completedAt: string | null;
-  items: readonly ThreadStructureVisibleTurnItem[];
+  /** The thread whose turn items the pill follows, so tool calls re-render only the pill. */
+  threadRef: ScopedThreadRef | null;
   workspaceRoot: string | undefined;
   checkpoints: readonly ThreadCheckpointSummary[];
   onAgents: () => void;
@@ -219,7 +221,7 @@ export function ComposerActivityPill({
   compacting,
   startedAt,
   completedAt,
-  items,
+  threadRef,
   workspaceRoot,
   checkpoints,
   onAgents,
@@ -228,6 +230,7 @@ export function ComposerActivityPill({
 }: ComposerActivityPillProps) {
   const gt = useGT();
   const m = useMessages();
+  const items = useQuietThreadVisibleTurnItems(threadRef);
   const agents = useRunAgents(agentsInput, runId, environmentId);
   const runningAgents = agents.filter((row) => row.active).length;
   const busy = working || runningAgents > 0 || attention !== null || work !== null || !!approval;

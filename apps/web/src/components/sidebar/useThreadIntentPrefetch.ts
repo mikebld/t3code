@@ -1,5 +1,5 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { createElement, useEffect, useRef, type ComponentPropsWithoutRef } from "react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useEffect, useRef } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadStateAtom } from "~/state/threads";
@@ -49,30 +49,4 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
     },
     onPointerDown: start,
   };
-}
-
-/** Button that mounts a thread's projection after 150ms of mouse hover or on pointerdown. */
-export function ThreadPrefetchButton({
-  threadRef,
-  onPointerEnter,
-  onPointerLeave,
-  onPointerDown,
-  ...props
-}: ComponentPropsWithoutRef<"button"> & { readonly threadRef: ScopedThreadRef }) {
-  const prefetch = useThreadIntentPrefetch(threadRef);
-  return createElement("button", {
-    ...props,
-    onPointerEnter: (event: React.PointerEvent<HTMLButtonElement>) => {
-      prefetch.onPointerEnter(event);
-      onPointerEnter?.(event);
-    },
-    onPointerLeave: (event: React.PointerEvent<HTMLButtonElement>) => {
-      prefetch.onPointerLeave();
-      onPointerLeave?.(event);
-    },
-    onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
-      prefetch.onPointerDown();
-      onPointerDown?.(event);
-    },
-  });
 }

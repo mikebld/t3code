@@ -9,7 +9,8 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { PUSH_HOOKS_APPROVAL_QUESTION } from "@t3tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -53,7 +54,7 @@ import {
 } from "./agentOutputMeter.logic";
 import { useAgentOutputMeter } from "./agentOutputMeterStore";
 import { markAllUnseenCompletionsRead, useUnreadExpiredBefore } from "./unreadExpiryStore";
-import { ThreadPrefetchButton } from "./useThreadIntentPrefetch";
+import { ThreadPrefetchButton } from "./ThreadPrefetchButton";
 import {
   buildLiveAgentsModel,
   pickNextAttentionTarget,

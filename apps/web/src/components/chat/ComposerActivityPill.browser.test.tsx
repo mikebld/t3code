@@ -1,4 +1,4 @@
-import { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -21,7 +21,7 @@ const idle: ComposerActivityPillProps = {
   compacting: false,
   startedAt: null,
   completedAt: null,
-  items: [],
+  threadRef: null,
   workspaceRoot: undefined,
   checkpoints: [],
   onAgents: () => {},

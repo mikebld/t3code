@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 export const MAX_SPLIT_PANES = 3;
 export const MIN_SPLIT_PANE_RATIO = 0.2;

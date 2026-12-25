@@ -3,7 +3,8 @@
  * Copyright (c) 2026 T3 Tools Inc.
  * Copyright (c) 2026 maria-rcks
  */
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { useMessages } from "gt-react";
 
