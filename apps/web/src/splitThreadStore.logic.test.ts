@@ -263,6 +263,17 @@ describe("splitThreadStore.logic", () => {
     };
     expect(resolveSplitShortcut({ ...base, metaKey: true }, true)).toBe("close-active");
     expect(resolveSplitShortcut({ ...base, metaKey: true, shiftKey: true }, true)).toBe("rotate");
+    // Option turns the key into "«" on a Mac, so only the code still names it.
+    expect(resolveSplitShortcut({ ...base, key: "«", metaKey: true, altKey: true }, true)).toBe(
+      "broadcast",
+    );
+    // AltGr reports Ctrl+Alt, and types a backslash on German Windows keyboards.
+    expect(
+      resolveSplitShortcut(
+        { ...base, code: "Minus", key: "\\", ctrlKey: true, altKey: true },
+        false,
+      ),
+    ).toBeNull();
     expect(resolveSplitShortcut({ ...base, ctrlKey: true }, false)).toBe("close-active");
     expect(
       resolveSplitShortcut(

@@ -18,6 +18,7 @@ import {
   Columns2Icon,
   Maximize2Icon,
   PlusIcon,
+  RadioIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -186,6 +187,8 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
   onSelectPane,
   onReferencePane,
   onNewThreadInSplit,
+  broadcastOpen,
+  onBroadcastOpenChange,
   onClosePane,
 }: {
   readonly threadRef: ScopedThreadRef;
@@ -201,6 +204,8 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
   ) => void;
   readonly onReferencePane: (paneIndex: number, threadRef: ScopedThreadRef, title: string) => void;
   readonly onNewThreadInSplit: (anchorRef: ScopedThreadRef, projectRef: ScopedProjectRef) => void;
+  readonly broadcastOpen: boolean;
+  readonly onBroadcastOpenChange: (open: boolean) => void;
   readonly onClosePane: (threadRef: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
@@ -286,6 +291,7 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
   };
 
   const title = shell?.title.trim() || gt`Thread`;
+  const broadcastShortcut = isMacPlatform(navigator.platform) ? "⌘⌥\\" : "Ctrl+Alt+\\";
 
   return (
     <section
@@ -376,6 +382,23 @@ const SplitSecondaryPane = memo(function SplitSecondaryPane({
                 <Button
                   variant="ghost"
                   size="icon-xs"
+                  aria-label={gt`Broadcast prompt to all split panes`}
+                  aria-expanded={broadcastOpen}
+                  onClick={() => onBroadcastOpenChange(!broadcastOpen)}
+                />
+              }
+              label={gt`Send one prompt to all ${{ count: paneCount }} panes (${{ shortcut: broadcastShortcut }})`}
+              side="bottom"
+            >
+              <RadioIcon className="size-3.5" />
+            </SharedTooltipTrigger>
+          ) : null}
+          {!isDraftSplit ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
                   aria-label={gt`Rotate split panes`}
                   onClick={() => rotateSplitGroup(threadRef)}
                 />
@@ -454,13 +477,9 @@ export function SplitThreadWorkspace({
   const lastFocusedPaneRef = useRef<number>(0);
   const pendingFocusComposerKeyRef = useRef<string | null>(null);
   const [resizingDivider, setResizingDivider] = useState<number | null>(null);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
 
   const primaryServerRef = primaryTarget.kind === "server" ? primaryTarget.threadRef : null;
-  const primaryShell = useQuietThreadShell(primaryServerRef);
-  const primaryProjectRef =
-    primaryServerRef !== null && primaryShell?.projectId
-      ? scopeProjectRef(primaryServerRef.environmentId, primaryShell.projectId)
-      : null;
   const activeDraftSplit =
     primaryTarget.kind === "draft" &&
     pendingDraftSplit !== null &&
@@ -502,6 +521,8 @@ export function SplitThreadWorkspace({
       ? activeServerSplit.group.threads.length
       : 1;
   const hasSplit = paneCount >= 2;
+  const canBroadcast = !background && !isDraftSplit && hasSplit;
+  if (broadcastOpen && !canBroadcast) setBroadcastOpen(false);
   const primaryIndex = isDraftSplit
     ? draftAnchorThreads.length
     : (activeServerSplit?.primaryIndex ?? 0);
@@ -659,6 +680,11 @@ export function SplitThreadWorkspace({
           params: buildThreadRouteParams(nextPrimary),
         });
       }
+      return;
+    }
+
+    if (action === "broadcast") {
+      if (!isDraftSplit) setBroadcastOpen(!broadcastOpen);
       return;
     }
 
@@ -846,20 +872,17 @@ export function SplitThreadWorkspace({
           onSelectPane={handleSelectPane}
           onReferencePane={handleReferencePane}
           onNewThreadInSplit={handleNewThreadInSplit}
+          broadcastOpen={broadcastOpen}
+          onBroadcastOpenChange={setBroadcastOpen}
           onClosePane={handleClosePane}
         />
       ))}
 
-      {!background &&
-      !isDraftSplit &&
-      activeServerSplit !== null &&
-      primaryServerRef !== null &&
-      activeServerSplit.group.threads.length >= 2 ? (
+      {canBroadcast && activeServerSplit !== null ? (
         <SplitBroadcastBar
           panes={activeServerSplit.group.threads}
-          primaryRef={primaryServerRef}
-          primaryProjectRef={primaryProjectRef}
-          onNewThreadInSplit={handleNewThreadInSplit}
+          open={broadcastOpen}
+          onOpenChange={setBroadcastOpen}
         />
       ) : null}
 

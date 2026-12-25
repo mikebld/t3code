@@ -51,7 +51,12 @@ export type SplitThreadTargetAction =
       readonly threadRef: ScopedThreadRef;
     };
 
-export type SplitShortcutAction = "close-active" | "rotate" | "focus-prev" | "focus-next";
+export type SplitShortcutAction =
+  | "close-active"
+  | "rotate"
+  | "broadcast"
+  | "focus-prev"
+  | "focus-next";
 
 export function equalSplitRatios(count: number): readonly number[] {
   if (count <= 1) return [1];
@@ -538,6 +543,7 @@ export function resolveSplitShortcut(
   const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (!mod) return null;
 
+  if (event.altKey && !event.shiftKey && event.code === "Backslash") return "broadcast";
   if (!event.altKey && (event.code === "Backslash" || event.key === "\\" || event.key === "|")) {
     return event.shiftKey ? "rotate" : "close-active";
   }

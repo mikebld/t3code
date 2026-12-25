@@ -1,51 +1,42 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT } from "gt-react";
-import { PlusIcon, RadioIcon, SendHorizontalIcon, XIcon } from "lucide-react";
-import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
+import { RadioIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import { memo, useState } from "react";
 
-import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { cn, isMacPlatform, newMessageId } from "../lib/utils";
-import { isModelPickerOpen } from "../modelPickerVisibility";
-import { MAX_SPLIT_PANES } from "../splitThreadStore.logic";
+import { useQuietThreadShells } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
-import { environmentThreadShells, threadEnvironment } from "../state/threads";
+import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE } from "../types";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { toastManager } from "./ui/toast";
 
 export const SplitBroadcastBar = memo(function SplitBroadcastBar({
   panes,
-  primaryRef,
-  primaryProjectRef,
-  onNewThreadInSplit,
+  open,
+  onOpenChange,
 }: {
   readonly panes: ReadonlyArray<ScopedThreadRef>;
-  readonly primaryRef: ScopedThreadRef;
-  readonly primaryProjectRef: ScopedProjectRef | null;
-  readonly onNewThreadInSplit: (anchorRef: ScopedThreadRef, projectRef: ScopedProjectRef) => void;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const shells = useQuietThreadShells();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
 
   const isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
-  const toggleShortcut = isMac ? "⌘⇧B" : "Ctrl+Shift+B";
   const sendShortcut = isMac ? "⌘↵" : "Ctrl+↵";
 
   const paneEntries = panes.map((ref) => {
@@ -59,34 +50,6 @@ export const SplitBroadcastBar = memo(function SplitBroadcastBar({
     const modelLabel = shell ? formatModelSlugName(shell.modelSelection.model) : null;
     return { ref, key, shell, title, modelLabel };
   });
-
-  const toggleOpen = useEffectEvent(() => {
-    setOpen((current) => {
-      const next = !current;
-      if (next) {
-        window.requestAnimationFrame(() => inputRef.current?.focus());
-      }
-      return next;
-    });
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd/Ctrl+Shift+B toggle for split broadcast bar
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat) return;
-      if (isCommandPaletteOpen() || isModelPickerOpen()) return;
-      const modMatch = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (!modMatch || !event.shiftKey || event.altKey) return;
-      if (event.key.toLowerCase() !== "b") return;
-      event.preventDefault();
-      event.stopPropagation();
-      toggleOpen();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [isMac]);
 
   const handleBroadcastSend = async () => {
     const text = prompt.trim();
@@ -128,7 +91,7 @@ export const SplitBroadcastBar = memo(function SplitBroadcastBar({
 
     if (succeeded > 0) {
       setPrompt("");
-      setOpen(false);
+      onOpenChange(false);
       toastManager.add({
         type: failures.length > 0 ? "warning" : "success",
         title:
@@ -147,47 +110,7 @@ export const SplitBroadcastBar = memo(function SplitBroadcastBar({
     }
   };
 
-  if (!open) {
-    return (
-      <div className="pointer-events-none absolute top-2 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1">
-        <SharedTooltipTrigger
-          render={
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(true);
-                window.requestAnimationFrame(() => inputRef.current?.focus());
-              }}
-              aria-label={gt`Broadcast prompt to all split panes`}
-              className="pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/75 bg-popover/90 px-2.5 py-1 text-3xs font-medium text-muted-foreground shadow-sm backdrop-blur-md transition-colors outline-hidden ring-ring hover:border-primary/45 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset"
-            />
-          }
-          label={gt`Send one prompt to all ${{ count: paneEntries.length }} panes (${{ shortcut: toggleShortcut }})`}
-          side="bottom"
-        >
-          <RadioIcon className="size-3 text-primary" />
-          <span>{gt`Broadcast (${{ count: paneEntries.length }})`}</span>
-        </SharedTooltipTrigger>
-
-        {paneEntries.length < MAX_SPLIT_PANES && primaryProjectRef !== null ? (
-          <SharedTooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={() => onNewThreadInSplit(primaryRef, primaryProjectRef)}
-                aria-label={gt`Compare with new split thread`}
-                className="pointer-events-auto inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-border/75 bg-popover/90 text-muted-foreground shadow-sm backdrop-blur-md transition-colors outline-hidden ring-ring hover:border-primary/45 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset"
-              />
-            }
-            label={gt`Compare with new thread in split`}
-            side="bottom"
-          >
-            <PlusIcon className="size-3" />
-          </SharedTooltipTrigger>
-        ) : null}
-      </div>
-    );
-  }
+  if (!open) return null;
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-40 flex justify-center px-4">
@@ -212,7 +135,7 @@ export const SplitBroadcastBar = memo(function SplitBroadcastBar({
           </div>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={() => onOpenChange(false)}
             aria-label={gt`Close broadcast bar`}
             className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-hidden ring-ring hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset"
           >
@@ -222,7 +145,7 @@ export const SplitBroadcastBar = memo(function SplitBroadcastBar({
 
         <div className="flex items-end gap-2">
           <textarea
-            ref={inputRef}
+            autoFocus
             rows={2}
             value={prompt}
             disabled={sending}
@@ -230,7 +153,7 @@ export const SplitBroadcastBar = memo(function SplitBroadcastBar({
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
-                setOpen(false);
+                onOpenChange(false);
                 return;
               }
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey || !event.shiftKey)) {
