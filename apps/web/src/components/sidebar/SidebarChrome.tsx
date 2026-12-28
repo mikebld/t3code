@@ -31,6 +31,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { SidebarFrontendSyncNotice } from "./SidebarFrontendSyncNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarAgentChimesButton } from "./SidebarAgentChimesButton";
 import { SidebarAgentOutputMeter, SidebarAgentOutputToggleItem } from "./SidebarAgentOutputMeter";
@@ -334,6 +335,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarUsageLimitWarning />
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
+        <SidebarFrontendSyncNotice />
         <SidebarAgentOutputMeter />
       </div>
       <div className={cn(isElectron && "drag-region")}>
