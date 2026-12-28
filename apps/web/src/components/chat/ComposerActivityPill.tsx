@@ -152,7 +152,15 @@ function useRunAgents(
   }).rows.filter((row) => row.active || (runId !== null && row.subagent?.runId === runId));
 }
 
-function AgentRows({ agents, onOpen }: { agents: readonly AgentRow[]; onOpen: () => void }) {
+function AgentRows({
+  agents,
+  environmentId,
+  onOpen,
+}: {
+  agents: readonly AgentRow[];
+  environmentId: EnvironmentId;
+  onOpen: () => void;
+}) {
   const gt = useGT();
   const overflows = agents.length > MAX_LISTED_AGENTS;
   return (
@@ -181,7 +189,7 @@ function AgentRows({ agents, onOpen }: { agents: readonly AgentRow[]; onOpen: ()
               )}
             </span>
             <span className="ms-auto shrink-0 text-2xs text-muted-foreground">
-              <AgentElapsed agent={toSubagentElapsedInput(row)} />
+              <AgentElapsed environmentId={environmentId} agent={toSubagentElapsedInput(row)} />
             </span>
             {row.active ? (
               <Spinner size="xs" />
@@ -410,7 +418,7 @@ export function ComposerActivityPill({
                   </span>
                 </button>
               ) : null}
-              <AgentRows agents={agents} onOpen={onAgents} />
+              <AgentRows agents={agents} environmentId={environmentId} onOpen={onAgents} />
             </div>
           ) : null}
           <div data-activity="summary" data-paired={(shown && scroll !== null) || undefined}>
