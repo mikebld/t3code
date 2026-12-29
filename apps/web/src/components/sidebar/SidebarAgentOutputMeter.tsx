@@ -35,6 +35,7 @@ import {
   toggleAgentOutputMeterOpen,
   useAgentOutputMeter,
 } from "./agentOutputMeterStore";
+import { SidebarProviderLimits } from "./SidebarProviderLimits";
 import { ThreadPrefetchButton } from "./ThreadPrefetchButton";
 
 const SVG_WIDTH = 200;
@@ -112,11 +113,11 @@ const AgentUsageBurnPanel = memo(function AgentUsageBurnPanel({
   return (
     <div className="mt-1.5 flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <div className="flex items-baseline gap-1.5 tabular-nums">
+        <div className="flex min-w-0 items-baseline gap-1.5 tabular-nums">
           <span className="font-mono text-sm font-semibold tracking-tight text-sidebar-foreground">
             {formatUsd(merged.costUsd)}
           </span>
-          <span className="font-mono text-3xs text-muted-foreground">
+          <span className="truncate font-mono text-3xs text-muted-foreground">
             {gt`${{ tokens: formatTokens(merged.totalTokens) }} tok`}
           </span>
         </div>
@@ -342,345 +343,350 @@ export const SidebarAgentOutputMeter = memo(function SidebarAgentOutputMeter() {
         </div>
       </div>
 
-      {activeTab !== "live" ? (
-        <AgentUsageBurnPanel range={activeTab} />
-      ) : (
-        <>
-          <div className="mt-0.5 flex items-center justify-end text-3xs text-muted-foreground tabular-nums">
-            <span>
-              {hoverSecondsAgo !== null && snapshot.peakTokPerSec > 0
-                ? gt`Peak ${{ rate: snapshot.peakTokPerSec }}/s`
-                : gt`${{ count: totalFormatted }} tok in 60s`}
-            </span>
-          </div>
-
-          <div className="relative mt-1 flex h-20 w-full items-stretch">
-            <div className="pointer-events-none absolute top-0 left-0 z-20 flex flex-col gap-0.5">
-              {hoverSecondsAgo !== null ? (
-                <span className="mb-0.5 w-fit rounded-sm bg-sidebar/90 px-1 py-0.5 text-3xs leading-none font-medium text-muted-foreground tabular-nums ring-1 ring-inset ring-sidebar-border/70">
-                  {hoverSecondsAgo === 0 ? gt`Now` : gt`${{ seconds: hoverSecondsAgo }}s ago`}
+      <div className="flex items-end gap-1.5">
+        <div className="min-w-0 flex-1 self-start">
+          {activeTab !== "live" ? (
+            <AgentUsageBurnPanel range={activeTab} />
+          ) : (
+            <>
+              <div className="mt-0.5 flex items-center justify-end text-3xs text-muted-foreground tabular-nums">
+                <span>
+                  {hoverSecondsAgo !== null && snapshot.peakTokPerSec > 0
+                    ? gt`Peak ${{ rate: snapshot.peakTokPerSec }}/s`
+                    : gt`${{ count: totalFormatted }} tok in 60s`}
                 </span>
-              ) : null}
-              {visibleSeries.length === 0 ? (
-                <span className="text-2xs text-muted-foreground tabular-nums">{gt`0 tok/s`}</span>
-              ) : (
-                visibleSeries.map((item) => {
-                  const color = seriesColorForDriver(item.driverKind);
-                  const displayedRate =
-                    clampedHoverIndex !== null
-                      ? Math.round(item.points[clampedHoverIndex] ?? 0)
-                      : item.currentTokPerSec;
-                  const isLive = displayedRate > 0;
-                  const isThinking = clampedHoverIndex === null && item.activity === "thinking";
-                  const driverThreads: readonly LiveThreadMeterMetrics[] =
-                    snapshot.threadsByDriver.get(item.driverKind) ?? [];
-                  const legendRow = (
-                    <>
-                      <ProviderInstanceIcon
-                        driverKind={item.driverKind}
-                        displayName={driverDisplayName(item.driverKind)}
-                        size="compact"
-                        iconClassName={cn("size-3", !isLive && "opacity-70")}
-                      />
-                      <span
-                        className={cn(!isLive && "text-muted-foreground")}
-                        style={isLive ? { color } : undefined}
-                      >
-                        {gt`${{ rate: displayedRate }} tok/s`}
-                      </span>
-                      {isThinking ? (
-                        <span className="rounded-sm bg-muted/70 px-1 py-0.5 text-3xs leading-none font-normal text-muted-foreground">
-                          {gt`thinking`}
-                        </span>
-                      ) : null}
-                    </>
-                  );
+              </div>
 
-                  if (driverThreads.length === 0) {
-                    return (
-                      <span
-                        key={item.driverKind}
-                        className="inline-flex items-center gap-1.5 text-2xs leading-tight font-medium tabular-nums"
-                      >
-                        {legendRow}
-                      </span>
-                    );
-                  }
-
-                  return (
-                    <Popover key={item.driverKind}>
-                      <PopoverTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-label={gt`Inspect ${{ provider: driverDisplayName(item.driverKind) }} active threads`}
-                            className="pointer-events-auto -mx-1 inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm px-1 py-0.5 text-left text-2xs leading-tight font-medium tabular-nums transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover/80 focus-visible:ring-2 focus-visible:ring-inset"
+              <div className="relative mt-1 flex h-20 w-full items-stretch">
+                <div className="pointer-events-none absolute top-0 left-0 z-20 flex flex-col gap-0.5">
+                  {hoverSecondsAgo !== null ? (
+                    <span className="mb-0.5 w-fit rounded-sm bg-sidebar/90 px-1 py-0.5 text-3xs leading-none font-medium text-muted-foreground tabular-nums ring-1 ring-inset ring-sidebar-border/70">
+                      {hoverSecondsAgo === 0 ? gt`Now` : gt`${{ seconds: hoverSecondsAgo }}s ago`}
+                    </span>
+                  ) : null}
+                  {visibleSeries.length === 0 ? (
+                    <span className="text-2xs text-muted-foreground tabular-nums">{gt`0 tok/s`}</span>
+                  ) : (
+                    visibleSeries.map((item) => {
+                      const color = seriesColorForDriver(item.driverKind);
+                      const displayedRate =
+                        clampedHoverIndex !== null
+                          ? Math.round(item.points[clampedHoverIndex] ?? 0)
+                          : item.currentTokPerSec;
+                      const isLive = displayedRate > 0;
+                      const isThinking = clampedHoverIndex === null && item.activity === "thinking";
+                      const driverThreads: readonly LiveThreadMeterMetrics[] =
+                        snapshot.threadsByDriver.get(item.driverKind) ?? [];
+                      const legendRow = (
+                        <>
+                          <ProviderInstanceIcon
+                            driverKind={item.driverKind}
+                            displayName={driverDisplayName(item.driverKind)}
+                            size="compact"
+                            iconClassName={cn("size-3", !isLive && "opacity-70")}
                           />
-                        }
-                      >
-                        {legendRow}
-                      </PopoverTrigger>
-                      <PopoverPopup side="top" align="start" padding="compact" className="w-64">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5">
-                            <ProviderInstanceIcon
-                              driverKind={item.driverKind}
-                              displayName={driverDisplayName(item.driverKind)}
-                              size="compact"
-                              iconClassName="size-3.5"
-                            />
-                            <PopoverTitle>{driverDisplayName(item.driverKind)}</PopoverTitle>
-                          </span>
                           <span
-                            className="text-2xs font-medium tabular-nums"
+                            className={cn(!isLive && "text-muted-foreground")}
                             style={isLive ? { color } : undefined}
                           >
-                            {gt`${{ rate: item.currentTokPerSec }} tok/s`}
+                            {gt`${{ rate: displayedRate }} tok/s`}
                           </span>
-                        </div>
-                        <ul className="mt-2 flex flex-col gap-1">
-                          {driverThreads.map((entry) => (
-                            <li key={entry.threadKey}>
-                              <ThreadPrefetchButton
-                                type="button"
-                                threadRef={entry.threadRef}
-                                onClick={() =>
-                                  void navigate({
-                                    to: "/$environmentId/$threadId",
-                                    params: buildThreadRouteParams(entry.threadRef),
-                                  })
-                                }
-                                className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/35 px-2 py-1 text-left text-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
-                              >
-                                <span className="min-w-0 flex-1 truncate text-foreground">
-                                  {entry.title}
-                                </span>
-                                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                                  {entry.currentTokPerSec > 0
-                                    ? gt`${{ rate: entry.currentTokPerSec }}/s`
-                                    : gt`${{ count: formatCompactTokenCount(entry.totalTokensInWindow) }} tok`}
-                                </span>
-                              </ThreadPrefetchButton>
-                            </li>
-                          ))}
-                        </ul>
-                      </PopoverPopup>
-                    </Popover>
-                  );
-                })
-              )}
-            </div>
-
-            <div
-              ref={plotAreaRef}
-              onPointerMove={handlePlotPointerMove}
-              onPointerLeave={() => setHoverBucketIndex(null)}
-              className="relative mr-1 min-w-0 flex-1 cursor-crosshair pr-2.5"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-                preserveAspectRatio="none"
-                className="size-full overflow-visible"
-              >
-                <defs>
-                  <clipPath id={clipId}>
-                    <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} />
-                  </clipPath>
-                  <filter id={glowId} x="-10%" y="-25%" width="120%" height="150%">
-                    <feGaussianBlur stdDeviation="2.2" result="blur" />
-                    <feMerge>
-                      <feMergeNode in="blur" />
-                      <feMergeNode in="SourceGraphic" />
-                    </feMerge>
-                  </filter>
-                  {visibleSeries.map((item) => {
-                    const color = seriesColorForDriver(item.driverKind);
-                    return (
-                      <linearGradient
-                        key={item.driverKind}
-                        id={`agent-output-fill-${svgInstanceId}-${String(item.driverKind)}`}
-                        x1="0"
-                        y1="0"
-                        x2="0"
-                        y2="1"
-                      >
-                        <stop offset="0%" stopColor={color} stopOpacity={0.22} />
-                        <stop offset="85%" stopColor={color} stopOpacity={0.03} />
-                        <stop offset="100%" stopColor={color} stopOpacity={0} />
-                      </linearGradient>
-                    );
-                  })}
-                </defs>
-
-                {/* Subtle oscilloscope grid lines at 100%, 50%, and 0% */}
-                <line
-                  x1={0}
-                  y1={PLOT_TOP}
-                  x2={SVG_WIDTH}
-                  y2={PLOT_TOP}
-                  stroke="currentColor"
-                  strokeOpacity={0.06}
-                  strokeWidth={1}
-                  strokeDasharray="2 4"
-                  vectorEffect="non-scaling-stroke"
-                />
-                <line
-                  x1={0}
-                  y1={PLOT_MID}
-                  x2={SVG_WIDTH}
-                  y2={PLOT_MID}
-                  stroke="currentColor"
-                  strokeOpacity={0.07}
-                  strokeWidth={1}
-                  strokeDasharray="2 4"
-                  vectorEffect="non-scaling-stroke"
-                />
-                <line
-                  x1={0}
-                  y1={PLOT_BOTTOM}
-                  x2={SVG_WIDTH}
-                  y2={PLOT_BOTTOM}
-                  stroke="currentColor"
-                  strokeOpacity={0.14}
-                  strokeWidth={1}
-                  vectorEffect="non-scaling-stroke"
-                />
-
-                {activeGuideY !== null &&
-                activeGuideColor !== undefined &&
-                hoverFraction === null ? (
-                  <line
-                    x1={78}
-                    y1={activeGuideY}
-                    x2={SVG_WIDTH}
-                    y2={activeGuideY}
-                    stroke={activeGuideColor}
-                    strokeOpacity={0.32}
-                    strokeWidth={1}
-                    strokeDasharray="3 4"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ) : null}
-
-                <g clipPath={`url(#${clipId})`}>
-                  <g ref={plotGroupRef}>
-                    {drawOrder.map((item) => {
-                      const color = seriesColorForDriver(item.driverKind);
-                      const { linePath, areaPath } = buildSmoothMeterPaths({
-                        points: item.points,
-                        scaleMax: snapshot.scaleMax,
-                        width: SVG_WIDTH,
-                        plotTop: PLOT_TOP,
-                        plotBottom: PLOT_BOTTOM,
-                      });
-                      const isLive = item.currentTokPerSec > 0;
-                      const hasHistory = item.totalTokensInWindow > 0;
-                      const gradientId = `agent-output-fill-${svgInstanceId}-${String(item.driverKind)}`;
-                      return (
-                        <g key={item.driverKind}>
-                          {hasHistory ? (
-                            <path d={areaPath} fill={`url(#${gradientId})`} stroke="none" />
+                          {isThinking ? (
+                            <span className="rounded-sm bg-muted/70 px-1 py-0.5 text-3xs leading-none font-normal text-muted-foreground">
+                              {gt`thinking`}
+                            </span>
                           ) : null}
-                          <path
-                            d={linePath}
-                            fill="none"
-                            stroke={color}
-                            strokeOpacity={isLive ? 0.98 : hasHistory ? 0.72 : 0.45}
-                            strokeWidth={isLive ? 1.9 : 1.3}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            filter={isLive ? `url(#${glowId})` : undefined}
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        </g>
+                        </>
                       );
-                    })}
-                  </g>
-                </g>
-              </svg>
 
-              {hoverFraction !== null && clampedHoverIndex !== null ? (
-                <>
-                  <span
+                      if (driverThreads.length === 0) {
+                        return (
+                          <span
+                            key={item.driverKind}
+                            className="inline-flex items-center gap-1.5 text-2xs leading-tight font-medium tabular-nums"
+                          >
+                            {legendRow}
+                          </span>
+                        );
+                      }
+
+                      return (
+                        <Popover key={item.driverKind}>
+                          <PopoverTrigger
+                            render={
+                              <button
+                                type="button"
+                                aria-label={gt`Inspect ${{ provider: driverDisplayName(item.driverKind) }} active threads`}
+                                className="pointer-events-auto -mx-1 inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm px-1 py-0.5 text-left text-2xs leading-tight font-medium tabular-nums transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover/80 focus-visible:ring-2 focus-visible:ring-inset"
+                              />
+                            }
+                          >
+                            {legendRow}
+                          </PopoverTrigger>
+                          <PopoverPopup side="top" align="start" padding="compact" className="w-64">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5">
+                                <ProviderInstanceIcon
+                                  driverKind={item.driverKind}
+                                  displayName={driverDisplayName(item.driverKind)}
+                                  size="compact"
+                                  iconClassName="size-3.5"
+                                />
+                                <PopoverTitle>{driverDisplayName(item.driverKind)}</PopoverTitle>
+                              </span>
+                              <span
+                                className="text-2xs font-medium tabular-nums"
+                                style={isLive ? { color } : undefined}
+                              >
+                                {gt`${{ rate: item.currentTokPerSec }} tok/s`}
+                              </span>
+                            </div>
+                            <ul className="mt-2 flex flex-col gap-1">
+                              {driverThreads.map((entry) => (
+                                <li key={entry.threadKey}>
+                                  <ThreadPrefetchButton
+                                    type="button"
+                                    threadRef={entry.threadRef}
+                                    onClick={() =>
+                                      void navigate({
+                                        to: "/$environmentId/$threadId",
+                                        params: buildThreadRouteParams(entry.threadRef),
+                                      })
+                                    }
+                                    className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/35 px-2 py-1 text-left text-xs transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
+                                  >
+                                    <span className="min-w-0 flex-1 truncate text-foreground">
+                                      {entry.title}
+                                    </span>
+                                    <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                                      {entry.currentTokPerSec > 0
+                                        ? gt`${{ rate: entry.currentTokPerSec }}/s`
+                                        : gt`${{ count: formatCompactTokenCount(entry.totalTokensInWindow) }} tok`}
+                                    </span>
+                                  </ThreadPrefetchButton>
+                                </li>
+                              ))}
+                            </ul>
+                          </PopoverPopup>
+                        </Popover>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div
+                  ref={plotAreaRef}
+                  onPointerMove={handlePlotPointerMove}
+                  onPointerLeave={() => setHoverBucketIndex(null)}
+                  className="relative mr-1 min-w-0 flex-1 cursor-crosshair pr-2.5"
+                >
+                  <svg
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-1.5 bottom-1.5 z-10 w-px bg-sidebar-foreground/30"
-                    style={{ left: `calc((100% - 10px) * ${hoverFraction.toFixed(4)})` }}
-                  />
+                    viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
+                    preserveAspectRatio="none"
+                    className="size-full overflow-visible"
+                  >
+                    <defs>
+                      <clipPath id={clipId}>
+                        <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} />
+                      </clipPath>
+                      <filter id={glowId} x="-10%" y="-25%" width="120%" height="150%">
+                        <feGaussianBlur stdDeviation="2.2" result="blur" />
+                        <feMerge>
+                          <feMergeNode in="blur" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                      {visibleSeries.map((item) => {
+                        const color = seriesColorForDriver(item.driverKind);
+                        return (
+                          <linearGradient
+                            key={item.driverKind}
+                            id={`agent-output-fill-${svgInstanceId}-${String(item.driverKind)}`}
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop offset="0%" stopColor={color} stopOpacity={0.22} />
+                            <stop offset="85%" stopColor={color} stopOpacity={0.03} />
+                            <stop offset="100%" stopColor={color} stopOpacity={0} />
+                          </linearGradient>
+                        );
+                      })}
+                    </defs>
+
+                    {/* Subtle oscilloscope grid lines at 100%, 50%, and 0% */}
+                    <line
+                      x1={0}
+                      y1={PLOT_TOP}
+                      x2={SVG_WIDTH}
+                      y2={PLOT_TOP}
+                      stroke="currentColor"
+                      strokeOpacity={0.06}
+                      strokeWidth={1}
+                      strokeDasharray="2 4"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <line
+                      x1={0}
+                      y1={PLOT_MID}
+                      x2={SVG_WIDTH}
+                      y2={PLOT_MID}
+                      stroke="currentColor"
+                      strokeOpacity={0.07}
+                      strokeWidth={1}
+                      strokeDasharray="2 4"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <line
+                      x1={0}
+                      y1={PLOT_BOTTOM}
+                      x2={SVG_WIDTH}
+                      y2={PLOT_BOTTOM}
+                      stroke="currentColor"
+                      strokeOpacity={0.14}
+                      strokeWidth={1}
+                      vectorEffect="non-scaling-stroke"
+                    />
+
+                    {activeGuideY !== null &&
+                    activeGuideColor !== undefined &&
+                    hoverFraction === null ? (
+                      <line
+                        x1={78}
+                        y1={activeGuideY}
+                        x2={SVG_WIDTH}
+                        y2={activeGuideY}
+                        stroke={activeGuideColor}
+                        strokeOpacity={0.32}
+                        strokeWidth={1}
+                        strokeDasharray="3 4"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ) : null}
+
+                    <g clipPath={`url(#${clipId})`}>
+                      <g ref={plotGroupRef}>
+                        {drawOrder.map((item) => {
+                          const color = seriesColorForDriver(item.driverKind);
+                          const { linePath, areaPath } = buildSmoothMeterPaths({
+                            points: item.points,
+                            scaleMax: snapshot.scaleMax,
+                            width: SVG_WIDTH,
+                            plotTop: PLOT_TOP,
+                            plotBottom: PLOT_BOTTOM,
+                          });
+                          const isLive = item.currentTokPerSec > 0;
+                          const hasHistory = item.totalTokensInWindow > 0;
+                          const gradientId = `agent-output-fill-${svgInstanceId}-${String(item.driverKind)}`;
+                          return (
+                            <g key={item.driverKind}>
+                              {hasHistory ? (
+                                <path d={areaPath} fill={`url(#${gradientId})`} stroke="none" />
+                              ) : null}
+                              <path
+                                d={linePath}
+                                fill="none"
+                                stroke={color}
+                                strokeOpacity={isLive ? 0.98 : hasHistory ? 0.72 : 0.45}
+                                strokeWidth={isLive ? 1.9 : 1.3}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                filter={isLive ? `url(#${glowId})` : undefined}
+                                vectorEffect="non-scaling-stroke"
+                              />
+                            </g>
+                          );
+                        })}
+                      </g>
+                    </g>
+                  </svg>
+
+                  {hoverFraction !== null && clampedHoverIndex !== null ? (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1.5 bottom-1.5 z-10 w-px bg-sidebar-foreground/30"
+                        style={{ left: `calc((100% - 10px) * ${hoverFraction.toFixed(4)})` }}
+                      />
+                      {drawOrder.map((item) => {
+                        const color = seriesColorForDriver(item.driverKind);
+                        const rate = item.points[clampedHoverIndex] ?? 0;
+                        const y = yForRate(rate, snapshot.scaleMax);
+                        const topPercent = (y / SVG_HEIGHT) * 100;
+                        return (
+                          <span
+                            key={`scrub-${item.driverKind}`}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute z-20 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-sidebar"
+                            style={{
+                              top: `${topPercent}%`,
+                              left: `calc((100% - 10px) * ${hoverFraction.toFixed(4)})`,
+                              backgroundColor: color,
+                            }}
+                          />
+                        );
+                      })}
+                    </>
+                  ) : null}
+
                   {drawOrder.map((item) => {
                     const color = seriesColorForDriver(item.driverKind);
-                    const rate = item.points[clampedHoverIndex] ?? 0;
-                    const y = yForRate(rate, snapshot.scaleMax);
+                    const y = yForRate(item.currentTokPerSec, snapshot.scaleMax);
                     const topPercent = (y / SVG_HEIGHT) * 100;
+                    const isLive = item.currentTokPerSec > 0;
+                    const isThinking = item.activity === "thinking";
+                    const idleOffset = badgeOffsets.get(item.driverKind) ?? 0;
+
                     return (
                       <span
-                        key={`scrub-${item.driverKind}`}
+                        key={item.driverKind}
                         aria-hidden="true"
-                        className="pointer-events-none absolute z-20 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-sidebar"
+                        className="pointer-events-none absolute z-10 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-sidebar/95 transition-[top] duration-300 ease-out"
                         style={{
                           top: `${topPercent}%`,
-                          left: `calc((100% - 10px) * ${hoverFraction.toFixed(4)})`,
-                          backgroundColor: color,
+                          right: `${idleOffset * 8}px`,
+                          boxShadow: isLive
+                            ? isThinking
+                              ? `0 0 8px -2px ${color}`
+                              : `0 0 12px -1px ${color}`
+                            : undefined,
                         }}
-                      />
+                      >
+                        <span
+                          className={cn(
+                            "pointer-events-none absolute inset-0 rounded-full border",
+                            isThinking && "animate-spin border-dashed",
+                          )}
+                          style={{
+                            borderColor: color,
+                            opacity: isLive ? 0.95 : 0.65,
+                            animationDuration: isThinking ? "6s" : undefined,
+                          }}
+                        />
+                        <ProviderInstanceIcon
+                          driverKind={item.driverKind}
+                          displayName={driverDisplayName(item.driverKind)}
+                          size="compact"
+                          iconClassName="size-3"
+                        />
+                      </span>
                     );
                   })}
-                </>
-              ) : null}
+                </div>
 
-              {drawOrder.map((item) => {
-                const color = seriesColorForDriver(item.driverKind);
-                const y = yForRate(item.currentTokPerSec, snapshot.scaleMax);
-                const topPercent = (y / SVG_HEIGHT) * 100;
-                const isLive = item.currentTokPerSec > 0;
-                const isThinking = item.activity === "thinking";
-                const idleOffset = badgeOffsets.get(item.driverKind) ?? 0;
-
-                return (
-                  <span
-                    key={item.driverKind}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute z-10 flex size-5 -translate-y-1/2 items-center justify-center rounded-full bg-sidebar/95 transition-[top] duration-300 ease-out"
-                    style={{
-                      top: `${topPercent}%`,
-                      right: `${idleOffset * 8}px`,
-                      boxShadow: isLive
-                        ? isThinking
-                          ? `0 0 8px -2px ${color}`
-                          : `0 0 12px -1px ${color}`
-                        : undefined,
-                    }}
-                  >
-                    <span
-                      className={cn(
-                        "pointer-events-none absolute inset-0 rounded-full border",
-                        isThinking && "animate-spin border-dashed",
-                      )}
-                      style={{
-                        borderColor: color,
-                        opacity: isLive ? 0.95 : 0.65,
-                        animationDuration: isThinking ? "6s" : undefined,
-                      }}
-                    />
-                    <ProviderInstanceIcon
-                      driverKind={item.driverKind}
-                      displayName={driverDisplayName(item.driverKind)}
-                      size="compact"
-                      iconClassName="size-3"
-                    />
-                  </span>
-                );
-              })}
-            </div>
-
-            <div className="flex w-7 shrink-0 flex-col justify-between py-2 text-right text-3xs leading-none text-muted-foreground/55 tabular-nums">
-              <span>{formatCompactTokenCount(snapshot.scaleMax)}</span>
-              <span>{midScaleLabel}</span>
-              <span>{"0"}</span>
-            </div>
-          </div>
-        </>
-      )}
+                <div className="flex w-7 shrink-0 flex-col justify-between py-2 text-right text-3xs leading-none text-muted-foreground/55 tabular-nums">
+                  <span>{formatCompactTokenCount(snapshot.scaleMax)}</span>
+                  <span>{midScaleLabel}</span>
+                  <span>{"0"}</span>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+        <SidebarProviderLimits />
+      </div>
     </section>
   );
 });

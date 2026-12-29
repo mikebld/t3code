@@ -9,6 +9,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { useNavigate } from "@tanstack/react-router";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useEffectEvent } from "react";
 
@@ -51,7 +52,6 @@ function ProgressRingArc({
   paceRemaining = null,
   color,
   secondary = false,
-  onBackdrop = false,
 }: {
   readonly radius: number;
   readonly strokeWidth: number;
@@ -59,7 +59,6 @@ function ProgressRingArc({
   readonly paceRemaining?: number | null;
   readonly color: string;
   readonly secondary?: boolean;
-  readonly onBackdrop?: boolean;
 }) {
   const clamped = Math.max(0, Math.min(100, remaining));
   const circumference = 2 * Math.PI * radius;
@@ -90,13 +89,7 @@ function ProgressRingArc({
         r={radius}
         fill="none"
         strokeWidth={strokeWidth}
-        className={cn(
-          clamped === 0
-            ? "text-error/35"
-            : onBackdrop
-              ? "text-white/25"
-              : "text-muted-foreground/20 dark:text-muted-foreground/20",
-        )}
+        className={clamped === 0 ? "text-error/35" : "text-muted-foreground/20"}
         stroke="currentColor"
       />
       {clamped > 0 ? (
@@ -126,7 +119,7 @@ function ProgressRingArc({
           stroke="currentColor"
           strokeWidth={1.05}
           strokeLinecap="round"
-          className={onBackdrop ? "text-white/85" : "text-foreground/75"}
+          className="text-foreground/75"
         />
       ) : null}
     </>
@@ -241,12 +234,10 @@ function ringRoleForWindow(
 function ProviderLimitRing({
   row,
   now,
-  onBackdrop,
   onOpenUsage,
 }: {
   readonly row: SidebarProviderLimitRow;
   readonly now: number;
-  readonly onBackdrop: boolean;
   readonly onOpenUsage: () => void;
 }) {
   const gt = useGT();
@@ -268,12 +259,7 @@ function ProviderLimitRing({
             type="button"
             aria-label={gt`${{ provider: fullLabel }}: ${{ summary: meterSummary }}`}
             onClick={onOpenUsage}
-            className={cn(
-              "group relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) transition-colors outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
-              onBackdrop
-                ? "hover:bg-white/10 active:bg-white/15"
-                : "hover:bg-sidebar-row-hover active:bg-sidebar-row-active",
-            )}
+            className="group relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) transition-colors outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active"
           />
         }
       >
@@ -288,7 +274,6 @@ function ProviderLimitRing({
             remaining={outer.window.remainingPercent}
             paceRemaining={outer.window.paceRemainingPercent}
             color={color}
-            onBackdrop={onBackdrop}
           />
           {inner ? (
             <ProgressRingArc
@@ -297,7 +282,6 @@ function ProviderLimitRing({
               remaining={inner.window.remainingPercent}
               color={color}
               secondary
-              onBackdrop={onBackdrop}
             />
           ) : null}
         </svg>
@@ -308,16 +292,13 @@ function ProviderLimitRing({
             indicatorBackground="var(--sidebar)"
             className={dual ? "size-2.5" : "size-3"}
             iconClassName={cn(
-              "transition-colors",
-              onBackdrop
-                ? "text-white/85 group-hover:text-white"
-                : "text-sidebar-foreground/80 group-hover:text-sidebar-foreground",
+              "text-sidebar-foreground/80 transition-colors group-hover:text-sidebar-foreground",
               dual ? "size-2.5" : "size-3",
             )}
           />
         </span>
       </TooltipTrigger>
-      <TooltipPopup side="bottom" align="end" sideOffset={8}>
+      <TooltipPopup side="right" align="end" sideOffset={8}>
         <div className="flex w-56 flex-col gap-2 py-0.5 text-xs">
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-medium text-foreground">{fullLabel}</span>
@@ -347,20 +328,12 @@ function ProviderLimitRing({
   );
 }
 
-export const SidebarProviderLimits = memo(function SidebarProviderLimits({
-  onBackdrop = false,
-}: {
-  readonly onBackdrop?: boolean;
-}) {
-  const navigate = useNavigate();
-  const gt = useGT();
-  const m = useMessages();
-  const { isMobile, setOpenMobile } = useSidebarMobile();
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+function useRefreshLimits(
+  presentations: Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>,
+) {
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-  const now = Date.parse(`${useNowMinute()}:00Z`);
 
   const connectedEnvironments = [...presentations].filter(
     ([, presentation]) =>
@@ -408,6 +381,16 @@ export const SidebarProviderLimits = memo(function SidebarProviderLimits({
       globalThis.document?.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [connectedKey]);
+}
+
+/** Rings for the agent output block; SidebarUsageLimitWarning keeps their numbers fresh. */
+export const SidebarProviderLimits = memo(function SidebarProviderLimits() {
+  const navigate = useNavigate();
+  const gt = useGT();
+  const m = useMessages();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
 
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const rows = buildSidebarProviderLimitRows(pools, m);
@@ -428,14 +411,13 @@ export const SidebarProviderLimits = memo(function SidebarProviderLimits({
     <div
       data-sidebar-provider-limits
       aria-label={gt`Provider limits`}
-      className="relative z-10 ml-auto flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
+      className="flex shrink-0 flex-col items-center"
     >
       {rows.map((row) => (
         <ProviderLimitRing
           key={row.pool.driver}
           row={row}
           now={now}
-          onBackdrop={onBackdrop}
           onOpenUsage={handleOpenUsage}
         />
       ))}
@@ -450,6 +432,8 @@ export const SidebarUsageLimitWarning = memo(function SidebarUsageLimitWarning()
   const m = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  // Here because the footer always mounts this, while the rings go away with the agent output block.
+  useRefreshLimits(presentations);
   const now = Date.parse(`${useNowMinute()}:00Z`);
 
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);

@@ -2,8 +2,8 @@ import { useGT } from "gt-react";
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { useNowSecond } from "../../hooks/useNowSecond";
+import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { formatFlipClockParts, rollingDigitTransform } from "./SidebarFlipClock.logic";
 
 const SHOW_SECONDS_STORAGE_KEY = "t3code:sidebar-flip-clock-seconds";
@@ -43,7 +43,7 @@ const RollingDigit = memo(function RollingDigit({ char }: { readonly char: strin
   );
 });
 
-/** Lucide's clock geometry with live hands, so it matches the neighbouring footer icons. */
+/** Lucide's clock geometry with live hands, so it matches the app's other icons. */
 function ClockDialIcon({
   hourDeg,
   minuteDeg,
@@ -55,7 +55,7 @@ function ClockDialIcon({
     <svg
       aria-hidden="true"
       viewBox="0 0 24 24"
-      className="lucide"
+      className="size-3.5 shrink-0 @max-[21rem]/sidebar-header:hidden"
       fill="none"
       stroke="currentColor"
       strokeWidth="2"
@@ -118,37 +118,36 @@ export const SidebarFlipClock = memo(function SidebarFlipClock() {
   };
 
   return (
-    // Later items also set ml-auto, which would split the free space and strand the clock mid-row.
-    <SidebarMenuItem className="ml-auto shrink-0 @max-[21rem]/sidebar-utility:hidden @min-[21rem]/sidebar-utility:[&~li]:ml-0">
-      <SharedTooltipTrigger
-        render={
-          <SidebarMenuButton
-            aria-label={`${dateLabel} ${timeLabel}`}
-            onClick={handleClick}
-            onContextMenu={handleContextMenu}
-            size="sm"
-          />
-        }
-        label={tooltipLabel}
-        side="top"
-      >
-        <ClockDialIcon hourDeg={parts.hourDeg} minuteDeg={parts.minuteDeg} />
-        <span aria-hidden="true" className="inline-flex items-center tabular-nums">
-          <RollingDigit char={parts.hours[0] ?? "0"} />
-          <RollingDigit char={parts.hours[1] ?? "0"} />
-          <span>:</span>
-          <RollingDigit char={parts.minutes[0] ?? "0"} />
-          <RollingDigit char={parts.minutes[1] ?? "0"} />
-          {showSeconds ? (
-            <>
-              <span>:</span>
-              <RollingDigit char={parts.seconds[0] ?? "0"} />
-              <RollingDigit char={parts.seconds[1] ?? "0"} />
-            </>
-          ) : null}
-          {parts.period ? <span className="ml-1">{parts.period}</span> : null}
-        </span>
-      </SharedTooltipTrigger>
-    </SidebarMenuItem>
+    <SharedTooltipTrigger
+      render={
+        <Button
+          aria-label={`${dateLabel} ${timeLabel}`}
+          onClick={handleClick}
+          onContextMenu={handleContextMenu}
+          className="z-10 -mr-1.5 [-webkit-app-region:no-drag]"
+          size="compact"
+          variant="media-action"
+        />
+      }
+      label={tooltipLabel}
+      side="bottom"
+    >
+      <ClockDialIcon hourDeg={parts.hourDeg} minuteDeg={parts.minuteDeg} />
+      <span aria-hidden="true" className="inline-flex items-center tabular-nums">
+        <RollingDigit char={parts.hours[0] ?? "0"} />
+        <RollingDigit char={parts.hours[1] ?? "0"} />
+        <span>:</span>
+        <RollingDigit char={parts.minutes[0] ?? "0"} />
+        <RollingDigit char={parts.minutes[1] ?? "0"} />
+        {showSeconds ? (
+          <>
+            <span>:</span>
+            <RollingDigit char={parts.seconds[0] ?? "0"} />
+            <RollingDigit char={parts.seconds[1] ?? "0"} />
+          </>
+        ) : null}
+        {parts.period ? <span className="ml-1">{parts.period}</span> : null}
+      </span>
+    </SharedTooltipTrigger>
   );
 });

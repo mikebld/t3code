@@ -37,7 +37,7 @@ import { SidebarAgentChimesButton } from "./SidebarAgentChimesButton";
 import { SidebarAgentOutputMeter, SidebarAgentOutputToggleItem } from "./SidebarAgentOutputMeter";
 import { SidebarFlipClock } from "./SidebarFlipClock";
 import { SidebarMachineVitalsButton } from "./SidebarMachineVitalsButton";
-import { SidebarProviderLimits, SidebarUsageLimitWarning } from "./SidebarProviderLimits";
+import { SidebarUsageLimitWarning } from "./SidebarProviderLimits";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { SidebarWeatherBackdrop, SidebarWeatherStatusRow } from "./SidebarWeatherBackdrop";
@@ -53,7 +53,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   const gt = useGT();
 
   return (
-    <div className="relative flex shrink-0 flex-col">
+    <div className="@container/sidebar-header relative flex shrink-0 flex-col">
       <SidebarWeatherBackdrop />
       <div
         className={cn(
@@ -79,7 +79,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
             ) : null}
           </div>
         </div>
-        <SidebarProviderLimits onBackdrop />
+        <SidebarFlipClock />
       </div>
       <SidebarWeatherStatusRow />
     </div>
@@ -261,7 +261,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <SidebarMenu className="@container/sidebar-utility flex-row items-center">
+    <SidebarMenu className="flex-row items-center">
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
@@ -313,7 +313,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
           />
-          <SidebarFlipClock />
         </>
       )}
       <SidebarThreadUndoNotice />
