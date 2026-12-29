@@ -6,6 +6,7 @@ import { BellDotIcon, CheckCheckIcon, XIcon } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
 
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { useServerConfigs } from "../../state/entities";
 import { environmentPresentations, environmentSummaries } from "../../state/presentation";
@@ -47,7 +48,7 @@ export const SidebarQuickFilters = memo(function SidebarQuickFilters({
       machine: machineById.get(environmentId) ?? ("server" as const),
     }));
 
-  const nowIso = new Date().toISOString();
+  const nowIso = `${useNowMinute()}:00.000Z`;
   let needsYouCount = 0;
   let freshUnseenCount = 0;
   let openPrCount = 0;
