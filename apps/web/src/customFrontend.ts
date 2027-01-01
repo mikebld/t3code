@@ -1,7 +1,7 @@
 import { compareSemverVersions } from "@t3tools/shared/semver";
 
 /** The T3 Code release this frontend was last synced with. scripts/sync-custom-frontend.sh writes it. */
-export const SYNCED_T3_VERSION = "0.1.19-nightly.20261231.7058";
+export const SYNCED_T3_VERSION = "0.1.19-nightly.20270101.7124";
 
 export function isFrontendBehind(
   installedVersion: string,
